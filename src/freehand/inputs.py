@@ -14,6 +14,7 @@ from typing import Any, Iterable
 from prompt_toolkit.completion import Completer, Completion
 from prompt_toolkit.history import FileHistory
 
+from freehand.runtime import oscompat
 from freehand.runtime.agent import image_part, truncate_middle
 from freehand.session import GIT
 
@@ -224,6 +225,8 @@ def clipboard_image() -> bytes | None:
                         data = Path(path).read_bytes()
                         return data or None
             return None
+        if sys.platform == "win32":
+            return _windows_clipboard_image()
         if os.environ.get("WAYLAND_DISPLAY") and shutil.which("wl-paste"):
             types = subprocess.run(["wl-paste", "--list-types"], capture_output=True, text=True, timeout=5).stdout
             if "image/png" in types.split():
@@ -237,6 +240,20 @@ def clipboard_image() -> bytes | None:
     except (OSError, subprocess.SubprocessError):
         return None
     return None
+
+
+def _windows_clipboard_image() -> bytes | None:
+    """Windows PowerShell (always there, and in a single-threaded apartment, which the clipboard needs) saves the
+    clipboard's image as PNG."""
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "clip.png")
+        script = ("Add-Type -AssemblyName System.Windows.Forms, System.Drawing; "
+                  "$i = [System.Windows.Forms.Clipboard]::GetImage(); "
+                  "if ($i) { $i.Save($env:FREEHAND_CLIP, [System.Drawing.Imaging.ImageFormat]::Png) }")
+        subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-STA", "-Command", script],
+                       capture_output=True, timeout=10, env={**os.environ, "FREEHAND_CLIP": path},
+                       creationflags=oscompat.CREATE_NO_WINDOW)
+        return Path(path).read_bytes() or None if os.path.exists(path) else None
 
 
 def image_path(text: str, cwd: Path) -> Path | None:
@@ -255,22 +272,23 @@ def run_shell(command: str, cwd: Path, max_chars: int = 40000,
     """Run the person's own `!command` in their shell environment. Returns (exit code, output, middle-truncated).
     *started* is given the process, so that it can be stopped (the page's Esc); it runs in a group of its own, so
     stopping it stops what it started too. *output* gets the output as it comes, for the screen to show it live."""
-    proc = subprocess.Popen(["bash", "-lc", command], cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            stdin=subprocess.DEVNULL, start_new_session=True)
-    if started:
-        started(proc)
-    chunks = output if output is not None else []
-    try:
-        assert proc.stdout is not None
-        while True:
-            chunk = proc.stdout.read1(65536)
-            if not chunk:
-                break
-            chunks.append(chunk)
-        proc.wait()
-    except BaseException:                         # Ctrl-C in the terminal: the command goes with it
-        stop_shell(proc)
-        raise
+    with oscompat.shell_argv(command) as argv:
+        proc = oscompat.popen(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              stdin=subprocess.DEVNULL)
+        if started:
+            started(proc)
+        chunks = output if output is not None else []
+        try:
+            assert proc.stdout is not None
+            while True:
+                chunk = proc.stdout.read1(65536)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+            proc.wait()
+        except BaseException:                         # Ctrl-C in the terminal: the command goes with it
+            stop_shell(proc)
+            raise
     return proc.returncode, truncate_middle(b"".join(chunks).decode("utf-8", "replace"), max_chars, None)
 
 
@@ -282,13 +300,4 @@ def shown_so_far(chunks: list[bytes], limit: int = 200_000) -> str:
 
 
 def stop_shell(proc: Any) -> None:
-    import signal
-    try:
-        os.killpg(proc.pid, signal.SIGTERM)
-        proc.wait(2)
-    except (OSError, subprocess.TimeoutExpired):
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except OSError:
-            pass
-    proc.wait()
+    oscompat.stop_tree(proc)

@@ -395,6 +395,9 @@ class Stdio:
 
     def write(self) -> None:
         fd = sys.stdout.fileno()
+        if os.name == "nt":
+            self.write_blocking(fd)
+            return
         os.set_blocking(fd, False)
         try:
             while not self.stopped.is_set():
@@ -419,6 +422,74 @@ class Stdio:
         finally:
             self.stopped.set()                 # however the writer ends, no sender is left waiting for room
 
+    def write_blocking(self, fd: int) -> None:
+        """Windows, where select() takes sockets only: blocking writes, each cancelled (CancelSynchronousIo) when the
+        client has left it unread for STALL_S, which then counts as gone."""
+        import ctypes
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.OpenThread.restype = ctypes.c_void_p
+        k32.CancelSynchronousIo.argtypes = (ctypes.c_void_p,)
+        k32.CloseHandle.argtypes = (ctypes.c_void_p,)
+        me = k32.OpenThread(0x0001, False, k32.GetCurrentThreadId())      # THREAD_TERMINATE, which cancelling needs
+        try:
+            while not self.stopped.is_set():
+                try:
+                    data = memoryview(self.queue.get(timeout=.1))
+                except queue.Empty:
+                    if self.done.is_set():
+                        return
+                    continue
+                while data and not self.stopped.is_set():
+                    stalled = threading.Timer(self.STALL_S, k32.CancelSynchronousIo, (me,))
+                    stalled.daemon = True
+                    stalled.start()
+                    try:
+                        data = data[os.write(fd, data):]
+                    finally:
+                        stalled.cancel()
+        except OSError:
+            pass
+        finally:
+            self.stopped.set()
+            if me:
+                k32.CloseHandle(me)
+
+
+def _reader(fd: int) -> Callable[[], bytes | None]:
+    """A read of stdin that waits at most .1 s: None when nothing came, b"" at its end. On Windows, where select()
+    takes no pipe, a thread reads and hands over what it read."""
+    if os.name != "nt":
+        def read() -> bytes | None:
+            return os.read(fd, 65536) if select.select([fd], [], [], .1)[0] else None
+        return read
+    chunks: queue.Queue[bytes] = queue.Queue(maxsize=64)
+    # A process started while this thread waits in a read of the pipe hangs: Windows serializes the I/O of a
+    # synchronous pipe, and the child inherits it as its stdin. So the pipe is read through a copy of the descriptor
+    # and this process's own stdin, which children inherit, becomes NUL.
+    import ctypes
+    import msvcrt
+    pipe = os.dup(fd)
+    nul = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(nul, fd)
+    os.close(nul)
+    ctypes.windll.kernel32.SetStdHandle(-10, msvcrt.get_osfhandle(fd))      # STD_INPUT_HANDLE
+
+    def pump() -> None:
+        try:
+            while chunk := os.read(pipe, 65536):
+                chunks.put(chunk)
+        except OSError:
+            pass
+        chunks.put(b"")
+    threading.Thread(target=pump, name="freehand-acp-stdin", daemon=True).start()
+
+    def read_queued() -> bytes | None:
+        try:
+            return chunks.get(timeout=.1)
+        except queue.Empty:
+            return None
+    return read_queued
+
 
 def run(overrides: dict[str, Any] | None = None) -> int:
     wire = Stdio()
@@ -431,11 +502,11 @@ def run(overrides: dict[str, Any] | None = None) -> int:
 
     signal.signal(signal.SIGTERM, stop)
     try:
-        fd = sys.stdin.fileno()
+        read = _reader(sys.stdin.fileno())
         while not wire.stopped.is_set():
-            if not select.select([fd], [], [], .1)[0]:
+            chunk = read()
+            if chunk is None:
                 continue
-            chunk = os.read(fd, 65536)
             if not chunk:
                 break
             buffer += chunk

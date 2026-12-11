@@ -137,7 +137,11 @@ def make_session(tmp_path: Path, url: str, **config) -> Path:
 
 
 def run_runner(h: Path, timeout=120) -> subprocess.CompletedProcess:
-    return subprocess.run(["bash", str(h / "src" / "run.sh")], env={**os.environ, "FREEHAND_SESSION": str(h)},
+    from freehand.runtime import oscompat
+    env = {**os.environ, "FREEHAND_SESSION": str(h)}
+    if oscompat.WINDOWS:            # no python3 on Windows; run.sh is for Linux containers, tested here all the same
+        env["FREEHAND_PYTHON"] = sys.executable.replace("\\", "/")
+    return subprocess.run([oscompat.bash(), (h / "src" / "run.sh").as_posix()], env=env,
                           capture_output=True, text=True, timeout=timeout)
 
 
@@ -243,3 +247,34 @@ def signed_in_store(home: Path, *, access="access-0", expires_in=3600.0, client_
               "scopes": ["chatgpt.tokens.use.direct"] if plan else []}
     (home / "auth.json").write_text(json.dumps({"active": "user-1", "accounts": {"user-1": record}}))
     return home / "auth.json"
+
+
+def shell_word(path) -> str:
+    """*path* (an interpreter, a script) as one word of a bash command line: forward slashes and quoted, so that bash
+    on Windows reads C:\\Python\\python.exe as the path it is."""
+    import shlex
+    return shlex.quote(str(path).replace("\\", "/") if os.name == "nt" else str(path))
+
+
+def pid_alive(pid: int) -> bool:
+    """Whether process *pid* still runs. Not os.kill(pid, 0) on Windows, where that would terminate it."""
+    if os.name != "nt":
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+        return True
+    import ctypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.OpenProcess.restype = ctypes.c_void_p
+    handle = k32.OpenProcess(0x1000, False, pid)            # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return False
+    try:
+        code = ctypes.c_ulong()
+        k32.GetExitCodeProcess(ctypes.c_void_p(handle), ctypes.byref(code))
+        return code.value == 259                            # STILL_ACTIVE
+    finally:
+        k32.CloseHandle(ctypes.c_void_p(handle))

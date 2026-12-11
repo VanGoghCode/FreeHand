@@ -30,9 +30,11 @@ These actions use the shared local server API, so they also work in `freehand we
 Desktop builds target **macOS (Apple Silicon and Intel)** and **Linux x64**. The release workflow builds on native
 macOS runners and Ubuntu 24.04; Linux packaging produces AppImage, deb and x86_64 RPM files.
 RPM packages are intended for Fedora users; the build matrix does not test every Linux distribution.
-Linux ARM64 desktop builds are not covered by the release matrix. **Native Windows: coming soon.**
-The CLI and web interface support macOS and Linux, including Linux under WSL2; WSL2 desktop GUI builds are not a
-release target. The published 0.1.1 macOS previews are ad-hoc signed, not Developer ID signed/notarized;
+Linux ARM64 desktop builds are not covered by the release matrix. **Native Windows (ARM64 and x64)** builds an NSIS
+installer on the machine it is for: `npm run bundle:cli`, then `npx electron-builder --win --arm64` (or `--x64`); see
+[docs/windows.md](../docs/windows.md). Windows builds are not in the release workflow yet.
+The CLI and web interface support macOS, Linux and native Windows, and Linux under WSL2; WSL2 desktop GUI builds are
+not a release target. The published 0.1.1 macOS previews are ad-hoc signed, not Developer ID signed/notarized;
 install them manually. See the update and release requirements below.
 
 ## Install the RPM on Fedora

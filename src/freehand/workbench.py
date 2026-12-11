@@ -17,7 +17,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from freehand import __version__, limits, session, workbench_state
-from freehand.runtime import auth
+from freehand.runtime import auth, oscompat
 from freehand.terminals import Terminal
 
 
@@ -274,14 +274,13 @@ def validate_advanced(values: dict) -> None:
 
 def locked(path: Path) -> bool:
     try:
-        import fcntl
-        with (path / ".state" / "session.lock").open("r") as stream:
+        with oscompat.session_lock_path(path, auth.home()).open("r") as stream:
             try:
-                fcntl.flock(stream, fcntl.LOCK_SH | fcntl.LOCK_NB)
-                fcntl.flock(stream, fcntl.LOCK_UN)
+                oscompat.lock(stream, exclusive=False, blocking=False)
+                oscompat.unlock(stream)
             except BlockingIOError:
                 return True
-    except (ImportError, OSError):
+    except OSError:
         pass
     return False
 
@@ -617,23 +616,30 @@ class Workbench:
                 raise WorkbenchError("Unknown terminal operation.")
             return {"ok": True}
         if action == "open-folder":
-            run(cwd, ["/usr/bin/open", str(cwd)] if sys.platform == "darwin" else ["xdg-open", str(cwd)])
+            if sys.platform == "win32":
+                # Not run(): explorer.exe exits 1 even when it has opened the folder.
+                os.startfile(str(cwd))                 # type: ignore[attr-defined]
+            else:
+                run(cwd, ["/usr/bin/open", str(cwd)] if sys.platform == "darwin" else ["xdg-open", str(cwd)])
             return {"ok": True}
         if action == "editor":
             editor = data.get("editor") or "code"
             require(editor in ("code", "cursor", "windsurf", "zed"), "Choose a supported editor.")
             target = inside(cwd, data.get("path") or ".")
             line = int(data.get("line") or 1)
-            args = [editor, str(target)]
+            # On Windows `code` is code.cmd, which CreateProcess finds only by its full name.
+            program = (shutil.which(editor) or editor) if sys.platform == "win32" else editor
+            args = [program, str(target)]
             if target.is_file() and editor != "zed":
-                args = [editor, "--goto", f"{target}:{max(1, line)}"]
+                args = [program, "--goto", f"{target}:{max(1, line)}"]
             run(cwd, args)
             return {"ok": True}
         if action in ("save-as", "promote"):
             self.idle_folder(cwd)
             source = inside(cwd, data.get("path") or ".")
             raw = data.get("destination")
-            require(isinstance(raw, str) and raw.startswith(("/", "~")), "Choose an absolute destination path.")
+            require(isinstance(raw, str) and (raw.startswith(("/", "~")) or Path(raw).is_absolute()),
+                    "Choose an absolute destination path.")
             target = Path(raw).expanduser().resolve()
             require(not target.exists(),
               "The destination already exists. Choose a new name; nothing was overwritten.", 409)

@@ -67,7 +67,15 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
         python: ["3.10", "3.14"]
+        # Native Windows, on both processors; Git for Windows' bash is on the runner images.
+        include:
+          - os: windows-11-arm
+            python: "3.12"
+          - os: windows-latest
+            python: "3.12"
     runs-on: ${{ matrix.os }}
+    env:
+      PYTHONUTF8: "1"       # the tests read their fixtures as UTF-8; Windows' default is a code page
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4

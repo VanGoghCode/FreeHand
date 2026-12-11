@@ -564,10 +564,12 @@ def copy_to_clipboard(text: str, output: Any) -> None:
     import base64
     import shutil
     import subprocess
-    for cmd in (["pbcopy"], ["wl-copy"], ["xclip", "-selection", "clipboard"]):
+    for cmd in (["pbcopy"], ["wl-copy"], ["xclip", "-selection", "clipboard"], ["clip.exe"]):
         if shutil.which(cmd[0]) and not os.environ.get("SSH_CONNECTION"):
             try:
-                subprocess.run(cmd, input=text.encode(), timeout=2, check=True)
+                # clip.exe reads the console's code page unless the text starts with a UTF-16 byte order mark.
+                data = ("﻿" + text).encode("utf-16-le") if cmd[0] == "clip.exe" else text.encode()
+                subprocess.run(cmd, input=data, timeout=2, check=True)
                 return
             except (OSError, subprocess.SubprocessError):
                 break

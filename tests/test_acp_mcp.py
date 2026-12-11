@@ -3,15 +3,16 @@ from __future__ import annotations
 
 import contextlib
 import json
-import os
 import sys
 import threading
 import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import pytest
 
+from fakes import pid_alive
 from freehand import acp_mcp, mcp, session
 
 
@@ -177,9 +178,7 @@ for line in sys.stdin:
         b.close()
     assert proc.poll() is not None
     for _ in range(50):
-        try:
-            os.kill(child, 0)
-        except ProcessLookupError:
+        if not pid_alive(child):
             break
         time.sleep(.02)
     else:
@@ -248,7 +247,7 @@ def test_failed_broker_setup_releases_lease_and_private_socket(tmp_path, monkeyp
         return root
 
     def fail_marker(path, data):
-        if str(path).endswith(acp_mcp.MARKER):
+        if Path(path).as_posix().endswith(acp_mcp.MARKER):
             raise OSError("disk write failed")
         original_write(path, data)
 

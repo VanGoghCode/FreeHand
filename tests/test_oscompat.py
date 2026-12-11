@@ -1,0 +1,154 @@
+"""The platform layer: bash, process trees, locks and paths behave alike on POSIX and native Windows."""
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from freehand.runtime import oscompat
+
+needs_bash = pytest.mark.skipif(oscompat.find_bash() is None, reason="no bash")
+
+
+def run(command: str, **kwargs) -> subprocess.CompletedProcess:
+    with oscompat.shell_argv(command, **kwargs) as argv:
+        return subprocess.run(argv, capture_output=True, timeout=60)
+
+
+@needs_bash
+@pytest.mark.parametrize("text", [
+    r"\\server\share", r"a\\b\\\\c", "printf '\\n'", '"quoted" and \'single\'', "trailing\\", "* $HOME `x`",
+    "héllo 日本 ✓", "x" * 40000,
+], ids=["unc", "backslashes", "printf-escape", "quotes", "trailing-backslash", "shell-syntax", "unicode", "40k"])
+def test_command_reaches_bash_exactly(text):
+    # Git Bash folds a doubled backslash on its command line, and a command line stops at 32,767 characters.
+    quoted = "'" + text.replace("'", "'\\''") + "'"
+    r = run(f"printf '%s' {quoted}")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.decode("utf-8") == text
+
+
+@needs_bash
+def test_command_sees_no_positional_parameters_and_keeps_exit_status():
+    r = run('echo "[$#][$*]"; exit 7')
+    assert r.stdout.decode().strip() == "[0][]"
+    assert r.returncode == 7
+
+
+@needs_bash
+def test_multiline_command_runs_line_by_line():
+    r = run("echo one\nfalse\necho two")
+    assert r.stdout.decode().split() == ["one", "two"]
+
+
+@needs_bash
+def test_command_file_is_removed():
+    with oscompat.shell_argv("true") as argv:
+        pass
+    if oscompat.WINDOWS:
+        assert not Path(argv[-1]).exists()
+
+
+def test_find_bash_never_picks_the_wsl_launcher():
+    found = oscompat.find_bash()
+    if oscompat.WINDOWS and found:
+        assert "system32" not in found.lower() and "windowsapps" not in found.lower()
+
+
+@needs_bash
+def test_kill_tree_kills_what_the_command_started(tmp_path):
+    marker = tmp_path / "survived"
+    command = f"(sleep 3; echo late > '{marker.as_posix()}') & sleep 30"
+    with oscompat.shell_argv(command) as argv:
+        proc = oscompat.popen(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(1.5)
+        start = time.monotonic()
+        oscompat.kill_tree(proc)
+        proc.wait(timeout=10)
+    assert time.monotonic() - start < 5
+    time.sleep(3)
+    assert not marker.exists()
+
+
+@needs_bash
+def test_a_background_job_outlives_its_command(tmp_path):
+    marker = tmp_path / "done"
+    with oscompat.shell_argv(f"(sleep 1; echo ok > '{marker.as_posix()}') >/dev/null 2>&1 &") as argv:
+        proc = oscompat.popen(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        assert proc.wait(timeout=30) == 0
+    deadline = time.monotonic() + 15
+    while not marker.exists() and time.monotonic() < deadline:
+        time.sleep(0.2)
+    assert marker.exists()
+
+
+def test_exclusive_lock_excludes_another_process(tmp_path):
+    path = tmp_path / "x.lock"
+    code = ("import sys; sys.path.insert(0, sys.argv[2]); import oscompat\n"
+            "f = open(sys.argv[1], 'a+')\n"
+            "try:\n    oscompat.lock(f, blocking=False)\nexcept BlockingIOError:\n    sys.exit(3)\n")
+    runtime = str(Path(oscompat.__file__).parent)
+    with open(path, "a+") as f:
+        oscompat.lock(f, blocking=False)
+        assert subprocess.run([sys.executable, "-c", code, str(path), runtime]).returncode == 3
+        f.write("still writable while locked\n")
+        f.flush()
+        assert "still writable" in path.read_text()       # an advisory lock: the file itself stays usable
+        oscompat.unlock(f)
+    assert subprocess.run([sys.executable, "-c", code, str(path), runtime]).returncode == 0
+
+
+def test_shared_locks_coexist_but_exclude_an_exclusive_one(tmp_path):
+    path = tmp_path / "s.lock"
+    path.touch()
+    with open(path) as a, open(path) as b, open(path, "a+") as c:
+        oscompat.lock(a, exclusive=False, blocking=False)
+        oscompat.lock(b, exclusive=False, blocking=False)
+        with pytest.raises(BlockingIOError):
+            oscompat.lock(c, blocking=False)
+        oscompat.unlock(a)
+        oscompat.unlock(b)
+        oscompat.lock(c, blocking=False)
+        oscompat.unlock(c)
+
+
+def test_session_lock_does_not_keep_the_session_from_moving(tmp_path):
+    session = tmp_path / "sessions" / "s1"
+    (session / ".state").mkdir(parents=True)
+    lock = oscompat.session_lock_path(session, tmp_path / "home")
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock, "a+") as f:
+        oscompat.lock(f, blocking=False)
+        session.rename(tmp_path / "moved")            # Windows refuses to move a folder with a file open in it
+    if not oscompat.WINDOWS:
+        assert lock == session / ".state" / "session.lock"
+
+
+def test_replace_over_a_file_another_reader_has_open(tmp_path):
+    target, tmp = tmp_path / "t.json", tmp_path / "t.json.tmp"
+    target.write_text("old")
+    tmp.write_text("new")
+    reader = open(target)
+    try:
+        import threading
+        threading.Timer(0.1, reader.close).start()
+        oscompat.replace(tmp, target)
+    finally:
+        reader.close()
+    assert target.read_text() == "new"
+
+
+@pytest.mark.skipif(not oscompat.WINDOWS, reason="bash names Windows paths this way only on Windows")
+def test_native_path_reads_bash_paths_on_windows():
+    import tempfile
+    assert oscompat.native_path("/c/Users/me/a.png") == "C:/Users/me/a.png"
+    assert oscompat.native_path("/d") == "D:/"
+    assert oscompat.native_path("/tmp/x.txt") == tempfile.gettempdir().replace("\\", "/") + "/x.txt"
+    assert oscompat.native_path("/usr/bin") == "/usr/bin"
+    assert oscompat.native_path("C:/x") == "C:/x"
+
+
+def test_native_path_changes_nothing_on_posix():
+    if not oscompat.WINDOWS:
+        assert oscompat.native_path("/c/Users") == "/c/Users"

@@ -24,6 +24,7 @@ import json
 import os
 import queue
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -74,9 +75,14 @@ class Stdio:
         value = str if spec.get("_literal") else expand
         env = {**os.environ, **{str(k): value(v) for k, v in (spec.get("env") or {}).items()}}
         argv = [str(spec["command"]), *map(str, spec.get("args") or [])]
+        extra: dict[str, Any] = {}
+        if os.name == "nt":
+            # npx, uvx and the like are .cmd files there, which CreateProcess runs only when named in full.
+            argv[0] = shutil.which(argv[0], path=env.get("PATH")) or argv[0]
+            extra["creationflags"] = 0x08000000          # CREATE_NO_WINDOW: no console window per server
         try:
             self.proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                         env=env, cwd=spec.get("cwd") or None)
+                                         env=env, cwd=spec.get("cwd") or None, **extra)
         except OSError as exc:
             raise McpError(f"could not start `{' '.join(argv)}` ({exc.strerror or exc})") from None
         self.inbox: queue.Queue[Any] = queue.Queue()
@@ -292,15 +298,23 @@ def _socket_path(name: str, spec: dict[str, Any]) -> Path:
     return path
 
 
-def _sock_call(sock_path: Path, payload: dict[str, Any], timeout: float) -> dict[str, Any]:
+def _sock_call(sock_path: Path | str, payload: dict[str, Any], timeout: float) -> dict[str, Any]:
+    """One request to a local proxy: a Unix socket path, or tcp://127.0.0.1:PORT/TOKEN where there are no Unix
+    sockets (Windows), the token going with the request."""
     if isinstance(timeout, bool) or not (0 < timeout < float("inf")):
         raise McpError("timeout must be a positive finite number")
+    address: Any = str(sock_path)
+    family = getattr(socket, "AF_UNIX", socket.AF_INET)
+    if address.startswith("tcp://"):
+        hostport, _, token = address[len("tcp://"):].partition("/")
+        host, _, port = hostport.rpartition(":")
+        address, family, payload = (host, int(port)), socket.AF_INET, {**payload, "_token": token}
     body = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
     buf = bytearray()
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+    with socket.socket(family, socket.SOCK_STREAM) as s:
         s.settimeout(timeout)
         try:
-            s.connect(str(sock_path))
+            s.connect(address)
             s.sendall(body)
             s.shutdown(socket.SHUT_WR)
             while chunk := s.recv(65536):

@@ -20,7 +20,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from freehand.runtime import auth
+from freehand.runtime import auth, oscompat
 
 # a server with nothing running and no page open this long ends (FREEHAND_WEB_IDLE_S: for tests)
 IDLE_S = float(os.environ.get("FREEHAND_WEB_IDLE_S") or 600)
@@ -108,8 +108,9 @@ def ensure(cwd: Path) -> dict[str, Any]:
     log_fd = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     with os.fdopen(log_fd, "ab") as log:
         prefix = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "-m", "freehand"]
-        subprocess.Popen([*prefix, "web", "--daemon"], cwd=str(cwd), stdin=subprocess.DEVNULL,
-                         stdout=log, stderr=log, start_new_session=True)   # its own session: it outlives the app
+        # Its own session (on Windows: detached, out of the app's job), so that it outlives the app.
+        oscompat.popen([*prefix, "web", "--daemon"], cwd=str(cwd), stdin=subprocess.DEVNULL,
+                       stdout=log, stderr=log, **oscompat.detached_kwargs())
     end = time.time() + START_TIMEOUT_S
     while time.time() < end:
         state = read_state()
@@ -142,7 +143,7 @@ def serve(cwd: Path) -> int:
         f.write(json.dumps(state))
         f.flush()
         os.fsync(f.fileno())
-    os.replace(tmp, path)
+    oscompat.replace(tmp, path)
     os.chmod(path, 0o600)
 
     def watch() -> None:

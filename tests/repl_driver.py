@@ -6,6 +6,7 @@ import io
 import threading
 import time
 
+from prompt_toolkit.application import create_app_session
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 from rich.console import Console
@@ -35,7 +36,10 @@ class Driver:
         wait_until(lambda: self.app.prompt is not None and self.app.prompt.app.is_running, what="the prompt")
 
     def _run(self):
-        self.rc = self.app.run()
+        # patch_stdout takes its output from the session, which is otherwise the process's own stdout: on Windows,
+        # where pytest's stdout is no console, prompt_toolkit cannot open one.
+        with create_app_session(input=self.inp, output=DummyOutput()):
+            self.rc = self.app.run()
 
     @property
     def out(self):

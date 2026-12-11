@@ -38,7 +38,7 @@ from typing import Any
 from freehand import __version__, connections, export, mcp, modelicons, session, ui, usercommands, workbench
 from freehand.control import IMAGES_MAX, ControlError, Controller, history
 from freehand.html_preview import HTML_FILES, HTMLPreviews
-from freehand.runtime import auth, providers
+from freehand.runtime import auth, oscompat, providers
 from freehand.runtime.agent import plan_signs
 
 WEB = Path(__file__).resolve().parent / "web"
@@ -118,7 +118,7 @@ def linked_file(c: Controller, raw: str) -> Path:
     elif (re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", raw)
           and not (os.name == "nt" and re.match(r"^[a-zA-Z]:[/\\]", raw))):
         raise ApiError(400, "That is not a local file path.")
-    raw = urllib.parse.unquote(raw)
+    raw = oscompat.native_path(urllib.parse.unquote(raw))     # /c/Users/..., as the model's bash names it on Windows
     if raw.startswith(("//", "\\")) or any(ord(ch) < 32 for ch in raw):
         raise ApiError(400, "That is not a local file path.")
     workdir = Path(c.agent.cfg.get("workdir") or c.cwd).expanduser().resolve()
@@ -223,9 +223,12 @@ def linked_file_action(path: Path, action: str, *, browser_url: str = "", editor
             os.startfile(target)
             return
         # Paths are absolute, separate argv entries: spaces, quotes and shell syntax are just filename characters.
+        if sys.platform == "win32" and action == "editor":
+            args[0] = shutil.which(args[0]) or args[0]     # code.cmd: CreateProcess finds it only by its full name
         result = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL, timeout=10)
-        if result.returncode:
+        # explorer.exe exits 1 even when it has shown the file.
+        if result.returncode and not (sys.platform == "win32" and args[0] == "explorer.exe"):
             raise ApiError(409, "The system could not open this file. Check that a suitable application is installed.")
     except (OSError, subprocess.TimeoutExpired):
         raise ApiError(409, "The system could not open this file. Use Download or Copy path instead.") from None

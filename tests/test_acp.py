@@ -8,10 +8,16 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
-from fakes import FakeResponses, call, say
+from fakes import FakeResponses, call, pid_alive, say
+
+# bash's own process ID, as the operating system knows it: under Git Bash $$ is an MSYS number.
+OWN_PID = "cat /proc/$$/winpid" if os.name == "nt" else "echo $$"
+# The working directory as Python names it: under Git Bash plain pwd prints /c/...
+PWD = "pwd -W" if os.name == "nt" else "pwd"
 from freehand import session
 
 
@@ -154,7 +160,7 @@ def test_prompt_bash_stream_and_reload(peers, tmp_path):
 
 
 def test_cancel_running_command_and_continue(peers, tmp_path):
-    command = "echo $$ > command.pid; printf started; sleep 20; touch should-not-exist"
+    command = f"{OWN_PID} > command.pid; printf started; sleep 20; touch should-not-exist"
     srv = FakeResponses([[call("bash", 1, command=command)], [say("Again")]])
     configure(srv)
     try:
@@ -167,13 +173,12 @@ def test_cancel_running_command_and_continue(peers, tmp_path):
                                  for c in m.get("params", {}).get("update", {}).get("content", [])
                                  if isinstance(c, dict)))
         pid = int((tmp_path / "command.pid").read_text())
-        os.kill(pid, 0)
+        assert pid_alive(pid)
         busy = peer.response(peer.prompt(sid, "must not steer"))
         assert "error" in busy
         peer.send("session/cancel", {"sessionId": sid}, notification=True)
         assert peer.response(rid)["result"] == {"stopReason": "cancelled"}
-        with pytest.raises(ProcessLookupError):
-            os.kill(pid, 0)
+        assert not pid_alive(pid)
         assert not (tmp_path / "should-not-exist").exists()
         assert peer.response(peer.prompt(sid, "continue"))["result"]["stopReason"] == "end_turn"
     finally:
@@ -350,7 +355,7 @@ def test_eof_during_a_command_stops_it(peers, tmp_path):
 def test_two_prompts_run_concurrently_with_distinct_cwds_and_mcp(peers, tmp_path):
     from test_acp_mcp import http_server
     barrier = threading.Barrier(2)
-    command = session.own_command() + ' mcp call host echo "{}"; pwd > cwd.txt'
+    command = session.own_command() + f' mcp call host echo "{{}}"; {PWD} > cwd.txt'
 
     def first(_):
         barrier.wait(4)
@@ -378,7 +383,7 @@ def test_two_prompts_run_concurrently_with_distinct_cwds_and_mcp(peers, tmp_path
                 output = next(i["output"] for i in provider.requests[1]["input"]
                               if i.get("type") == "function_call_output")
                 assert word in output
-                assert (folder / "cwd.txt").read_text().strip() == str(folder)
+                assert Path((folder / "cwd.txt").read_text().strip()) == folder
             assert {m["params"]["sessionId"] for m in peer.seen if m.get("method") == "session/update"} == {sid1, sid2}
     finally:
         left.close()
@@ -449,8 +454,8 @@ def test_a_client_that_does_not_read_stdout_cannot_hold_the_agent_open():
 
 
 def test_a_prompt_another_process_took_first_is_reported_as_not_sent(tmp_path):
-    import fcntl
     from freehand import acp, control
+    from freehand.runtime import auth, oscompat
     srv = FakeResponses([[say("sent the second time")]])
     configure(srv)
     out = []
@@ -473,8 +478,10 @@ def test_a_prompt_another_process_took_first_is_reported_as_not_sent(tmp_path):
         def taken_first(*args):
             # another Freehand process takes the session after send() found it free and before the turn locks it
             ctl.work = work
-            with open(ctl.dir / ".state" / "session.lock", "a+") as elsewhere:
-                fcntl.flock(elsewhere, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            lock_path = oscompat.session_lock_path(ctl.dir, auth.home())
+            lock_path.parent.mkdir(parents=True, exist_ok=True)
+            with open(lock_path, "a+") as elsewhere:
+                oscompat.lock(elsewhere, blocking=False)
                 work(*args)
 
         ctl.work = taken_first

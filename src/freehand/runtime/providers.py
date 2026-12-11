@@ -41,9 +41,11 @@ from typing import Any, Callable, Iterator
 
 try:                                   # imported as freehand.runtime.providers
     from . import auth as _auth
+    from . import oscompat as _oscompat
     from .calltrace import mark_cache_points
 except ImportError:                    # run as a script (container mode)
     import auth as _auth  # noqa: E402
+    import oscompat as _oscompat  # noqa: E402
     from calltrace import mark_cache_points  # noqa: E402
 
 COPILOT = "copilot"
@@ -513,6 +515,9 @@ def _wsclient() -> Any:
 def _abort_socket(sock: Any) -> None:
     """Wake a thread blocked in connect/handshake/recv without waiting for a socket timeout."""
     if sock is None:
+        return
+    if _oscompat.WINDOWS:
+        _oscompat.abort_socket(sock)
         return
     try:
         sock.shutdown(socket.SHUT_RDWR)

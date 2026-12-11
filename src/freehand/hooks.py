@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from freehand import session
+from freehand.runtime import oscompat
 
 EVENTS = ("on_session_start", "pre_bash", "post_bash", "post_turn")
 DEFAULT_TIMEOUT_S = 15.0
@@ -79,10 +80,8 @@ def run_event(event: str, payload: dict[str, Any], cwd: Path | None = None, *, b
                     tempfile.TemporaryFile() as stderr:
                 stdin.write(body)
                 stdin.seek(0)
-                done = subprocess.run(
-                    spec["command"], shell=True, stdin=stdin, stdout=stdout, stderr=stderr,
-                    timeout=spec["timeout_s"], cwd=str(cwd) if cwd and cwd.is_dir() else None,
-                )
+                done = _run_hook(spec["command"], stdin=stdin, stdout=stdout, stderr=stderr,
+                                 timeout=spec["timeout_s"], cwd=str(cwd) if cwd and cwd.is_dir() else None)
                 reason = _hook_reason(stderr, stdout) if blocking and done.returncode != 0 else ""
         except subprocess.TimeoutExpired:
             if blocking:
@@ -95,6 +94,15 @@ def run_event(event: str, payload: dict[str, Any], cwd: Path | None = None, *, b
         if blocking and done.returncode != 0:
             return reason or f"hook exited with status {done.returncode}"
     return None
+
+
+def _run_hook(command: str, **kwargs: Any) -> subprocess.CompletedProcess:
+    """`sh -c COMMAND`, as shell=True does on POSIX. On Windows shell=True would mean cmd.exe, and a hook is written
+    for the shell the model's commands run in, so there it runs in the same bash."""
+    if not oscompat.WINDOWS:
+        return subprocess.run(command, shell=True, **kwargs)
+    with oscompat.shell_argv(command, login=False) as argv:
+        return subprocess.run(argv, creationflags=oscompat.CREATE_NO_WINDOW, **kwargs)
 
 
 def attach(agent: Any, session_dir: Path, cwd: Path) -> None:

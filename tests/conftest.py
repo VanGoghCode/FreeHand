@@ -5,6 +5,11 @@ import warnings
 
 import pytest
 
+# These drive or inspect a POSIX pseudo-terminal itself (termios, os.openpty). Windows has ConPTY instead, whose
+# terminal is tested in test_conpty.py.
+collect_ignore = (["test_fullscreen.py", "test_terminal_theme.py", "test_terminal_startup_cleanup.py"]
+                  if os.name == "nt" else [])
+
 
 def shard(value):
     try:
