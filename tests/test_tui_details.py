@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 import time
 
 from rich.console import Console
@@ -75,11 +76,12 @@ def test_context_says_whether_it_was_edited(tmp_path, monkeypatch):
         session.save_setting("api_base", srv.url)
         drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
         drv.turn("hello")
-        monkeypatch.setenv("VISUAL", "true")                         # an editor left without a change
+        python = f'"{sys.executable}" -c'
+        monkeypatch.setenv("VISUAL", f'{python} "pass"')              # an editor left without a change
         drv.send("/context\r")
         wait_until(lambda: "The context is unchanged." in drv.out, what="the unchanged note")
         assert "Your edits are sent" not in drv.out
-        monkeypatch.setenv("VISUAL", """sh -c 'printf " " >> "$0"'""")   # an edit (still valid JSON)
+        monkeypatch.setenv("VISUAL", f'''{python} "import sys; open(sys.argv[1], 'a').write(' ')"''')   # still JSON
         drv.send("/context\r")
         wait_until(lambda: "Your edits are sent" in drv.out, what="the edited note")
         drv.quit()
@@ -217,10 +219,10 @@ def test_ctrl_r_searches_what_was_sent_and_puts_the_pick_in_the_input(tmp_path):
 
 
 def test_ctrl_g_writes_the_message_in_the_editor_and_shift_enter_is_a_new_line(tmp_path, monkeypatch):
-    editor = tmp_path / "editor.sh"
-    editor.write_text('#!/bin/sh\nprintf "first line\\nwritten in the editor\\n" > "$1"\n')
-    editor.chmod(0o755)
-    monkeypatch.setenv("VISUAL", str(editor))
+    editor = tmp_path / "editor.py"
+    editor.write_text('import sys\n'
+                      'open(sys.argv[1], "w", newline="\\n").write("first line\\nwritten in the editor\\n")\n')
+    monkeypatch.setenv("VISUAL", f'"{sys.executable}" "{editor}"')       # quoted words, as a path with spaces needs
     srv = FakeResponses([])
     try:
         session.save_setting("api_base", srv.url)

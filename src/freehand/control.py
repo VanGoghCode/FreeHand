@@ -827,7 +827,8 @@ class Controller:
         finally:
             with self.lock:
                 self.shell_proc = self.shell_cancel = None
-        if box and box[0].returncode is not None and box[0].returncode < 0:
+        # killed by a signal; on Windows, which has none, ended after the person stopped it
+        if box and box[0].returncode is not None and (box[0].returncode < 0 or cancel.is_set()):
             output += "\n[stopped]"
         if share:
             shared = f"I ran this command myself:\n$ {command}\n{output.rstrip()}\n[exit {rc}]"

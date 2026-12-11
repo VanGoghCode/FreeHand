@@ -193,16 +193,23 @@ def test_terminal_interaction_interrupt_and_owner_isolation(client):
     status, terminal = post(client, "terminal", sid, action="start")
     assert status == 200, terminal
     tid = terminal["id"]
-    assert post(client, "terminal", other, action="input", id=tid, text="echo wrong\n")[0] == 404
-    assert post(client, "terminal", sid, action="input", id=tid, text="printf 'term-%s\\n' ready\n")[0] == 200
+    if os.name == "nt":                                                 # PowerShell, through ConPTY
+        say, sleep, enter = 'Write-Output ("{}-" + "{}")', "Start-Sleep 30", "\r"
+    else:
+        say, sleep, enter = "printf '{}-%s\\n' {}", "sleep 30", "\n"
+    assert post(client, "terminal", other, action="input", id=tid, text="echo wrong" + enter)[0] == 404
+    assert post(client, "terminal", sid, action="input", id=tid, text=say.format("term", "ready") + enter)[0] == 200
     def output():
         return get(client, "terminals", sid, id=tid)[1]["items"][0]["output"]
     wait_until(lambda: "term-ready" in output(), what="interactive terminal output")
     assert post(client, "terminal", sid, action="resize", id=tid, rows=40, cols=110)[0] == 200
-    post(client, "terminal", sid, action="input", id=tid, text="sleep 30\n")
+    post(client, "terminal", sid, action="input", id=tid, text=sleep + enter)
     time.sleep(0.2)
+    prompts = output().count("> ")
     assert post(client, "terminal", sid, action="input", id=tid, text="\x03")[0] == 200
-    post(client, "terminal", sid, action="input", id=tid, text="printf 'after-%s\\n' interrupt\n")
+    if os.name == "nt":             # Windows' console drops what is typed ahead of a Ctrl-C, as a person's typing
+        wait_until(lambda: output().count("> ") > prompts, what="the prompt after Ctrl-C")
+    post(client, "terminal", sid, action="input", id=tid, text=say.format("after", "interrupt") + enter)
     wait_until(lambda: "after-interrupt" in output(), what="terminal interrupt")
     assert post(client, "terminal", sid, action="close", id=tid)[0] == 200
     assert not get(client, "terminals", sid)[1]["items"]

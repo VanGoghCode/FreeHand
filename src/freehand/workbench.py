@@ -443,7 +443,7 @@ class Workbench:
             return {"patch": patch[:400_000], "cut": len(patch) > 400_000}
         if action == "git-diff":
             root = git_root(cwd)
-            path = str(inside(root, data.get("path") or ".", exists=False).relative_to(root))
+            path = inside(root, data.get("path") or ".", exists=False).relative_to(root).as_posix()
             staged = data.get("staged") == "1"
             if data.get("untracked") == "1":
                 file = inside(root, path)
@@ -574,7 +574,7 @@ class Workbench:
                 path.mkdir(parents=True, exist_ok=True)
                 temp = path / ".SKILL.md.tmp"
                 temp.write_text(text, encoding="utf-8")
-                os.replace(temp, target)
+                oscompat.replace(temp, target)          # waits out a reader on Windows
             return {"ok": True}
         if action == "repair-config":
             require(data.get("confirm") is True and self.config_problem(), "Only an invalid config can be reset here.")
@@ -677,7 +677,7 @@ class Workbench:
             operation = data.get("action")
             paths = data.get("paths") or []
             require(isinstance(paths, list) and all(isinstance(p, str) for p in paths), "Invalid paths.")
-            paths = [str(inside(root, p, exists=False).relative_to(root)) for p in paths]
+            paths = [inside(root, p, exists=False).relative_to(root).as_posix() for p in paths]
             ref = str(data.get("branch") or "")
             if operation in ("stage", "unstage", "discard"):
                 require(paths, "Select at least one file.")

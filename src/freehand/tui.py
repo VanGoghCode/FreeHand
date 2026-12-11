@@ -46,6 +46,7 @@ from prompt_toolkit.selection import PasteMode, SelectionState, SelectionType
 from prompt_toolkit.utils import get_cwidth
 
 from freehand import meter
+from freehand.runtime import oscompat
 
 Fragments = list[tuple[str, str]]
 SHORTCUTS = [("/", "commands"), ("@", "mention a file"), ("!", "shell command"),
@@ -595,10 +596,10 @@ class ShellMark(Processor):
 def editor_command(path: str, text: str) -> list[str]:
     """$VISUAL or $EDITOR (else nano or vi) on *path*, told to put the cursor at the end of *text* where its
     command line takes a place to start at: going on from where the input left off."""
-    import shlex
     import shutil
-    raw = os.environ.get("VISUAL") or os.environ.get("EDITOR") or ("nano" if shutil.which("nano") else "vi")
-    argv = shlex.split(raw) or ["vi"]
+    fallback = oscompat.default_editor()
+    raw = os.environ.get("VISUAL") or os.environ.get("EDITOR") or fallback
+    argv = oscompat.split_command(raw) or [fallback]
     lines = text.split("\n")
     line, col = len(lines), len(lines[-1]) + 1
     found = shutil.which(argv[0])
@@ -854,7 +855,7 @@ class InputArea:
 
         def run() -> int | None:
             try:
-                return subprocess.call(argv)
+                return subprocess.call(oscompat.program(argv))
             except OSError:
                 return None
             finally:

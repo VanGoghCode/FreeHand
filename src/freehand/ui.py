@@ -42,7 +42,7 @@ from rich.text import Text
 
 from freehand import (__version__, brand, cli, connections, export, hooks, inputs, meter, session, style, tui,
                       usercommands)
-from freehand.runtime import auth, providers
+from freehand.runtime import auth, oscompat, providers
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_mime, image_part, plan_signs
 from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots
 from freehand.terminal_theme import TerminalTheme
@@ -2530,10 +2530,11 @@ class Interactive:
         elif cmd == "/status":
             self.status()
         elif cmd == "/context":
-            editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or "vi"
+            fallback = oscompat.default_editor() if oscompat.WINDOWS else "vi"
+            editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or fallback
             path = self.dir / "transcript.json"
             before = path.read_bytes() if path.exists() else b""
-            subprocess.call(shlex.split(editor) + [str(path)])
+            subprocess.call(oscompat.program(oscompat.split_command(editor)) + [str(path)])
             if self.log is not None:              # the editor may have left the alternate screen
                 sys.stdout.write("\x1b[?1049h")
                 sys.stdout.flush()

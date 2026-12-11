@@ -699,7 +699,7 @@ class Hub:
             names = []
             for root, dirs, found in os.walk(cwd):
                 dirs[:] = [d for d in dirs if not d.startswith(".") and d not in ("node_modules", "__pycache__")]
-                names += [os.path.relpath(os.path.join(root, f), cwd) for f in found]
+                names += [os.path.relpath(os.path.join(root, f), cwd).replace(os.sep, "/") for f in found]
                 if len(names) > FILES_MAX:
                     break
         q = q.lower()
@@ -820,6 +820,19 @@ class Handler(BaseHTTPRequestHandler):
 
     def json(self, payload: Any, status: int = 200) -> None:
         self.reply(status, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+
+    def discard_small_body(self, limit: int = 65536) -> None:
+        """Read a refused request's body if it is small: closing a socket with unread data resets the connection,
+        and on Windows the reset drops the reply the client has not read yet."""
+        try:
+            n = int((self.headers.get("Content-Length") or "0").strip())
+        except ValueError:
+            return
+        if 0 < n <= limit:
+            try:
+                self.rfile.read(n)
+            except OSError:
+                pass
 
     def body(self) -> dict[str, Any]:
         raw_len = (self.headers.get("Content-Length") or "0").strip()
@@ -1098,6 +1111,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.allowed(changing=True):
             # the body is not read: the connection cannot carry another request, which would start inside it
             self.close_connection = True
+            self.discard_small_body()
             self.json({"error": "This request did not come from Freehand's own page.", "code": "forbidden"}, 403)
             return
         try:

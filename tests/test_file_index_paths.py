@@ -1,15 +1,22 @@
 """Git's path quoting must not become part of a file-completion suggestion."""
 from __future__ import annotations
 
+import os
 import subprocess
 
 import pytest
+
+
+def names(*all_names):
+    """Windows file names cannot hold " \\ or control characters; the rest are still tested there."""
+    return [n for n in all_names if os.name != "nt" or not any(c in n for c in '"\\\t\n')]
 
 from freehand.inputs import FileIndex
 from freehand.server import Hub
 
 
-@pytest.mark.parametrize("name", ['quoted"name.py', "back\\slash.py", "tab\tname.py", "line\nname.py", "中文.py"])
+@pytest.mark.parametrize("name", names('quoted"name.py', "back\\slash.py", "tab\tname.py", "line\nname.py",
+                                       "中文.py"))
 @pytest.mark.parametrize("tracked", [False, True])
 def test_git_file_completion_preserves_the_actual_filename(tmp_path, name, tracked):
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
@@ -21,7 +28,7 @@ def test_git_file_completion_preserves_the_actual_filename(tmp_path, name, track
     assert index.matches(".py") == [name]
 
 
-@pytest.mark.parametrize("name", ['quoted"name.py', "back\\slash.py", "tab\tname.py", "中文.py", "résumé.py"])
+@pytest.mark.parametrize("name", names('quoted"name.py', "back\\slash.py", "tab\tname.py", "中文.py", "résumé.py"))
 @pytest.mark.parametrize("tracked", [False, True])
 def test_the_browser_lists_and_finds_files_by_their_actual_names(tmp_path, name, tracked):
     # The page's @ menu (/api/files) reads git too; split on lines, Git's quoted form reached the message box.

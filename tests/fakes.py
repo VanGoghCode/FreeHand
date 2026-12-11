@@ -278,3 +278,27 @@ def pid_alive(pid: int) -> bool:
         return code.value == 259                            # STILL_ACTIVE
     finally:
         k32.CloseHandle(ctypes.c_void_p(handle))
+
+
+def run_node(node: str, js: str, **kwargs) -> subprocess.CompletedProcess:
+    """`node -e js`, from a file: a Windows command line ends at 32,767 characters, and page scripts are longer."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        script = Path(tmp) / "script.js"
+        script.write_text(js, encoding="utf-8")
+        return subprocess.run([node, str(script)], **kwargs)
+
+
+# The command's own process ID, as Windows knows it: Git Bash's $$ is its runtime's number
+OWN_PID = "cat /proc/$$/winpid" if os.name == "nt" else "echo $$"
+
+
+def interrupt_main() -> None:
+    """Ctrl-C, to this process's main thread. Not os.kill(os.getpid(), SIGINT) on Windows: that ends the process."""
+    if os.name == "nt":
+        import _thread
+        import signal
+        _thread.interrupt_main(signal.SIGINT)
+    else:
+        import signal
+        os.kill(os.getpid(), signal.SIGINT)

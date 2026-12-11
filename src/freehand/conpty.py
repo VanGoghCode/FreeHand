@@ -187,6 +187,10 @@ class PseudoConsole:
             pi = PROCESS_INFORMATION()
             cmdline = ctypes.create_unicode_buffer(subprocess.list2cmdline(argv))
             block = _environment_block(env)
+            # A child inherits "ignore Ctrl-C", which a process started in a new process group (the daemon) has;
+            # the shell would then never see the Ctrl-C typed in it. This process has no console of its own to
+            # take a Ctrl-C from, or it is a terminal's, where Ctrl-C is meant to stop it.
+            _k32.SetConsoleCtrlHandler(None, False)
             _check(_CreateProcessW(None, cmdline, None, None, False,
                                    EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT, block, cwd,
                                    ctypes.byref(si), ctypes.byref(pi)))

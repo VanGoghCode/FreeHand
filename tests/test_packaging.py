@@ -135,6 +135,20 @@ def test_update_uses_the_installer(tmp_path):
     assert cli.update_command(tmp_path, Path(freehand.__file__)) is None     # this source checkout
 
 
+POSIX_SH = pytest.mark.skipif(os.name == "nt", reason="install.sh is the macOS and Linux installer")
+
+
+def test_install_ps1_installs_native_python_and_git_bash_on_windows():
+    source = (Path(__file__).resolve().parents[1] / "install.ps1").read_text(encoding="utf-8")
+    # an ARM64 PC gets an ARM64 Python: an x64 one would run emulated
+    assert '$arch -eq "ARM64"' in source and "cpython-3.12-windows-aarch64-none" in source
+    assert "PROCESSOR_ARCHITEW6432" in source                 # the machine's processor, from a 32-bit shell too
+    assert "winget install --id Git.Git" in source            # the bash the model's commands run in
+    assert "FREEHAND_INSTALL_SPEC" in source and "uv tool install --upgrade --python $python $spec" in source
+    assert "$ErrorActionPreference = \"Stop\"" in source
+
+
+@POSIX_SH
 def test_install_sh_says_how_to_reach_freehand_when_its_directory_is_not_on_path(tmp_path):
     # uv's installer puts its directory on PATH for new shells only; "next: freehand login" in this one would fail.
     import os
@@ -155,6 +169,7 @@ def test_install_sh_says_how_to_reach_freehand_when_its_directory_is_not_on_path
     assert "not on" not in run(f"{fake}:{tools}:/usr/bin:/bin")
 
 
+@POSIX_SH
 def test_install_sh_builds_from_the_github_source_unless_told_otherwise(tmp_path):
     # Freehand is not on PyPI yet, so the one-line install must not ask uv for a package it cannot find there.
     import os

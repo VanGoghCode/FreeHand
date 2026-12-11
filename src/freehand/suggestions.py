@@ -107,7 +107,7 @@ class Suggestions:
                            max_output_tokens=512, request_extra={}, parallel_tool_calls=True,
                            stream_idle_timeout_ms=TIMEOUT_S * 1000)
                 (root / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
-                (root / "prompt.md").write_text(PROMPT, encoding="utf-8")
+                (root / "prompt.md").write_bytes(PROMPT.encode("utf-8"))          # \n, not \r\n
                 agent = Agent(root)
                 agent.log_to_stderr = False
                 agent.start()

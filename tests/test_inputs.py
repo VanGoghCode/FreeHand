@@ -1,6 +1,7 @@
 """@file completion, image paths in messages, and !command."""
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 
@@ -12,6 +13,9 @@ from freehand import inputs, session
 from repl_driver import Driver, wait_until
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+# Shell-escaped spellings (Screen\ Shot.png), file names with backslashes and WSL's view of a Windows path: POSIX
+# terminals write these. On Windows a backslash separates folders; native paths are tested below.
+POSIX_PATHS = pytest.mark.skipif(os.name == "nt", reason="POSIX and WSL path spellings")
 
 
 def completions(completer, text):
@@ -45,6 +49,7 @@ def test_file_index_outside_git_skips_hidden_and_dependency_dirs(tmp_path):
     assert inputs.FileIndex(tmp_path).list() == ["notes.md"]
 
 
+@POSIX_PATHS
 def test_images_named_in_a_message_are_found_however_they_are_written(tmp_path):
     (tmp_path / "Screen Shot.png").write_bytes(PNG)
     (tmp_path / "pics").mkdir()
@@ -58,6 +63,7 @@ def test_images_named_in_a_message_are_found_however_they_are_written(tmp_path):
     assert len(problems) == 1 and "fake.png was not attached (not a valid image)" in problems[0]
 
 
+@POSIX_PATHS
 def test_a_macos_screenshot_name_with_its_narrow_no_break_space_is_found(tmp_path):
     # macOS writes "…11.27.37\u202fAM.png"; a terminal escapes a dragged file's plain spaces but not that one
     (tmp_path / "Screenshot 2026-11-03 at 11.27.37\u202fAM.png").write_bytes(PNG)
@@ -181,6 +187,7 @@ def test_windows_paths_are_not_converted_outside_linux(tmp_path, monkeypatch):
     assert inputs.image_path(r"C:\Pictures\shot.png", tmp_path) is None
 
 
+@POSIX_PATHS
 @pytest.mark.parametrize("raw", [r"literal\name.png", r"Screen\ Shot.png", r"C:\Pictures\shot.png"])
 @pytest.mark.parametrize("quote", ["", "'", '"'])
 def test_literal_image_paths_take_priority_over_shell_unescaping(tmp_path, monkeypatch, raw, quote):
@@ -205,6 +212,7 @@ def test_posix_image_paths_still_resolve_in_both_entry_points(tmp_path, monkeypa
     path = tmp_path / "Screen Shot.png"
     path.write_bytes(PNG)
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))                  # what ~ means on Windows
     images, problems = inputs.find_images(f"look at {spelling}?", tmp_path)
     assert [p for p, _ in images] == [path] and problems == []
     assert inputs.image_path(spelling, tmp_path) == path
@@ -218,6 +226,18 @@ def test_converted_windows_images_still_get_attachment_validation(tmp_path, wsl_
     assert images == [] and problems == [f"{path} was not attached ({reason})"]
 
 
+@pytest.mark.skipif(os.name != "nt", reason="native Windows paths")
+def test_native_windows_image_paths_are_found_quoted_or_not(tmp_path):
+    (tmp_path / "Screen Shot.png").write_bytes(PNG)
+    (tmp_path / "a.png").write_bytes(PNG)
+    # Windows Terminal quotes a dropped path that has a space
+    images, problems = inputs.find_images(f'look at "{tmp_path}\\Screen Shot.png" and {tmp_path}\\a.png', tmp_path)
+    assert [p.name for p, _ in images] == ["Screen Shot.png", "a.png"] and problems == []
+    assert inputs.image_path(f'"{tmp_path}\\Screen Shot.png"', tmp_path) == tmp_path / "Screen Shot.png"
+    assert inputs.image_path(f"{tmp_path.as_posix()}/a.png", tmp_path) == tmp_path / "a.png"
+
+
+@POSIX_PATHS
 @pytest.mark.parametrize("pasted", [False, True])
 def test_a_windows_image_path_reaches_the_model_as_an_image(tmp_path, wsl_image, pasted):
     srv = FakeResponses([[say("A screenshot.")]])

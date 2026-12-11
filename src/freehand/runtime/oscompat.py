@@ -189,6 +189,23 @@ def _release_job(pid: int, job: int) -> None:
     _k32.CloseHandle(job)
 
 
+def wait(proc: Any, timeout: Union[float, None] = None) -> int:
+    """proc.wait(timeout), which Ctrl-C interrupts. Windows' wait for a process does not wake for a Ctrl-C, which
+    would then wait for the command to end: wait a tenth of a second at a time, so it is seen between."""
+    if not WINDOWS:
+        return proc.wait(timeout)
+    import time
+    deadline = None if timeout is None else time.monotonic() + timeout
+    while True:
+        step = 0.1 if deadline is None else min(0.1, deadline - time.monotonic())
+        if step <= 0:
+            raise subprocess.TimeoutExpired(proc.args, timeout)
+        try:
+            return proc.wait(step)
+        except subprocess.TimeoutExpired:
+            pass
+
+
 def kill_tree(proc: Any) -> None:
     """Kill *proc* and everything it started (SIGKILL to its process group on POSIX). Quiet when it has gone."""
     if not WINDOWS:
@@ -323,6 +340,50 @@ def abort_socket(sock: Any) -> None:
                 real_close()
             else:
                 sock.close()
+
+
+def split_command(raw: str) -> list:
+    """A command line the person set, such as $EDITOR, as its words. On Windows a backslash separates folders and
+    does not escape: C:\\Tools\\vim.exe -f, "C:\\Program Files\\Notepad++\\notepad++.exe" -multiInst."""
+    import shlex
+    if not WINDOWS:
+        return shlex.split(raw)
+    whole = raw.strip().strip('"')
+    if os.path.isfile(whole):                                  # a program's path, spaces and all
+        return [whole]
+    return [w[1:-1] if len(w) > 1 and w[0] == w[-1] == '"' else w for w in shlex.split(raw, posix=False)]
+
+
+def git_tool(name: str) -> Union[str, None]:
+    """A program Git for Windows ships beside its bash, such as nano, in a usr\\bin it keeps off PATH."""
+    found = find_bash()
+    if not found:
+        return None
+    here = Path(found).resolve()
+    for root in (here.parent.parent, here.parent.parent.parent):       # Git\bin\bash.exe, Git\usr\bin\bash.exe
+        tool = root / "usr" / "bin" / f"{name}.exe"
+        if tool.is_file():
+            return str(tool)
+    return None
+
+
+def default_editor() -> str:
+    """The editor when $VISUAL and $EDITOR are not set: nano, else vi. On Windows Git's nano, which works in the
+    console the session runs in (Notepad's window may return before it is closed), else Notepad."""
+    if shutil.which("nano"):
+        return "nano"
+    if WINDOWS:
+        return git_tool("nano") or "notepad"
+    return "vi"
+
+
+def program(argv: list) -> list:
+    """*argv* ready to start: on Windows a program on PATH found with its extension (code is code.cmd), which
+    CreateProcess does not look for."""
+    if WINDOWS and argv:
+        import shutil
+        return [shutil.which(argv[0]) or argv[0], *argv[1:]]
+    return argv
 
 
 def native_path(path: str) -> str:

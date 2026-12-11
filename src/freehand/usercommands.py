@@ -77,7 +77,8 @@ def expand(cwd: Path, text: str, project: bool = True, taken: Any = ()) -> str |
     if command["kind"] == "builtin":
         body = BUILTIN[name][1]
     elif command["kind"] == "skill":
-        body = f"Use the `{name}` skill: read {command['path']} first and follow it.\n\n$ARGUMENTS"
+        # C:/Users/…: a backslash would be lost in the bash command that reads it
+        body = f"Use the `{name}` skill: read {Path(command['path']).as_posix()} first and follow it.\n\n$ARGUMENTS"
     else:
         try:
             body = _without_front_matter(Path(command["path"]).read_text(encoding="utf-8", errors="replace"))

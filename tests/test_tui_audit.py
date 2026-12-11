@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler
 
@@ -55,7 +56,7 @@ def test_typing_inside_a_collapsed_paste_preserves_the_original_and_the_new_text
 
 
 def test_editor_receives_the_pasted_body_to_edit_not_its_placeholder(tmp_path, monkeypatch):
-    monkeypatch.setenv("VISUAL", "sh -c 'printf EDITED >> \"$0\"'")
+    monkeypatch.setenv("VISUAL", f'''"{sys.executable}" -c "import sys; open(sys.argv[1], 'a').write('EDITED')"''')
     srv, drv = started(tmp_path, [[say("received")]])
     try:
         body = "\n".join(f"line {i}" for i in range(30))

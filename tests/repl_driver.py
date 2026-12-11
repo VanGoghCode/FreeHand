@@ -2,6 +2,7 @@
 for the model to go idle between steps."""
 from __future__ import annotations
 
+import contextvars
 import io
 import threading
 import time
@@ -39,7 +40,14 @@ class Driver:
         # patch_stdout takes its output from the session, which is otherwise the process's own stdout: on Windows,
         # where pytest's stdout is no console, prompt_toolkit cannot open one.
         with create_app_session(input=self.inp, output=DummyOutput()):
+            self.context = contextvars.copy_context()     # where get_app() is the running app, see in_app()
             self.rc = self.app.run()
+
+    def in_app(self, fn):
+        """Run *fn* on the screen's event loop as one of its own callbacks: from the test's thread get_app() would
+        be prompt_toolkit's placeholder, with its own key timeouts."""
+        app = self.app.prompt.app
+        app.loop.call_soon_threadsafe(fn, context=self.context)
 
     @property
     def out(self):

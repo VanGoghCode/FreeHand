@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import json
 import shutil
-import subprocess
 from pathlib import Path
 
 import pytest
 
+from fakes import run_node
 from freehand import server
 
 WEB = Path(server.__file__).parent / "web"
@@ -21,7 +21,7 @@ def run(script: str, *files: str) -> object:
     js = ("const fs=require('fs'), vm=require('vm'); const ctx={console}; vm.createContext(ctx); "
           + "".join(f"vm.runInContext(fs.readFileSync({str(WEB / f)!r}, 'utf8'), ctx); " for f in files)
           + f"process.stdout.write(JSON.stringify(vm.runInContext({json.dumps(script)}, ctx)));")
-    out = subprocess.run([node, "-e", js], capture_output=True, text=True, timeout=20)
+    out = run_node(node, js, capture_output=True, text=True, timeout=20)
     assert out.returncode == 0, out.stderr
     return json.loads(out.stdout)
 

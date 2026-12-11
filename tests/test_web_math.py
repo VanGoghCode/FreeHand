@@ -6,11 +6,11 @@ import json
 import re
 import xml.etree.ElementTree as ET
 import shutil
-import subprocess
 from pathlib import Path
 
 import pytest
 
+from fakes import run_node
 from freehand import server
 
 MD = Path(server.__file__).parent / "web" / "md.js"
@@ -25,7 +25,7 @@ def markdown(source: str) -> str:
           f"vm.runInNewContext(fs.readFileSync({str(ICONS)!r}, 'utf8') + ';\\n' "
           f"+ fs.readFileSync({str(MD)!r}, 'utf8'), ctx); "
           f"process.stdout.write(ctx.markdown({json.dumps(source)}));")
-    out = subprocess.run([node, "-e", js], capture_output=True, text=True, timeout=10)
+    out = run_node(node, js, capture_output=True, text=True, timeout=10)
     assert out.returncode == 0, out.stderr
     return out.stdout
 

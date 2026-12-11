@@ -1,4 +1,5 @@
 """The platform layer: bash, process trees, locks and paths behave alike on POSIX and native Windows."""
+import os
 import subprocess
 import sys
 import time
@@ -152,3 +153,39 @@ def test_native_path_reads_bash_paths_on_windows():
 def test_native_path_changes_nothing_on_posix():
     if not oscompat.WINDOWS:
         assert oscompat.native_path("/c/Users") == "/c/Users"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows command lines")
+def test_a_windows_editor_command_keeps_its_backslashes(tmp_path):
+    spaced = tmp_path / "Program Files" / "Vim" / "vim.exe"
+    spaced.parent.mkdir(parents=True)
+    spaced.write_bytes(b"")
+    assert oscompat.split_command(r"C:\Tools\vim.exe -f") == [r"C:\Tools\vim.exe", "-f"]
+    assert oscompat.split_command(f'"{spaced}" -f --nofork') == [str(spaced), "-f", "--nofork"]
+    assert oscompat.split_command(str(spaced)) == [str(spaced)]                 # spaces, no quotes, a real file
+    assert oscompat.split_command("code --wait") == ["code", "--wait"]
+    found = oscompat.program(["cmd", "/c"])                                     # found with its extension
+    assert found[0].lower().endswith("cmd.exe") and found[1:] == ["/c"]
+    assert oscompat.program(["no-such-program-anywhere"]) == ["no-such-program-anywhere"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX command lines")
+def test_a_posix_editor_command_is_split_as_the_shell_would():
+    assert oscompat.split_command("vim '+normal! G$' -f") == ["vim", "+normal! G$", "-f"]
+    assert oscompat.program(["vim", "-f"]) == ["vim", "-f"]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Git for Windows' layout")
+@pytest.mark.parametrize("bash_in", ["bin", "usr/bin"])
+def test_without_an_editor_set_windows_uses_the_nano_git_ships(tmp_path, monkeypatch, bash_in):
+    git = tmp_path / "Program Files" / "Git"
+    for rel in ("bin/bash.exe", "usr/bin/bash.exe", "usr/bin/nano.exe"):
+        (git / rel).parent.mkdir(parents=True, exist_ok=True)
+        (git / rel).write_bytes(b"")
+    monkeypatch.setattr(oscompat, "find_bash", lambda: str(git / bash_in / "bash.exe"))
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))                  # no nano of its own on PATH
+    nano = str((git / "usr" / "bin" / "nano.exe").resolve())
+    assert oscompat.git_tool("nano") == nano and oscompat.default_editor() == nano
+    assert oscompat.split_command(nano) == [nano]                       # "Program Files": one word
+    (git / "usr" / "bin" / "nano.exe").unlink()
+    assert oscompat.default_editor() == "notepad"

@@ -1530,7 +1530,7 @@ class Agent:
                 _os.kill_tree(p)
             killed = False
             try:
-                rc = p.wait(timeout=timeout)
+                rc = _os.wait(p, timeout)
             except KeyboardInterrupt:          # the person interrupted: the command's own session never sees Ctrl-C
                 _os.kill_tree(p)
                 p.wait()

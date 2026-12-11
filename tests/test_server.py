@@ -14,7 +14,7 @@ import urllib.request
 import pytest
 
 from fake_providers import FakeChat
-from fakes import FakeResponses, call, say
+from fakes import FakeResponses, call, run_node, say
 from repl_driver import wait_until
 from freehand import server, session
 
@@ -358,8 +358,9 @@ def test_the_web_command_prints_its_address_as_json_and_stops_on_an_interrupt(tm
     import signal
     import subprocess
     import sys
+    group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {}
     proc = subprocess.Popen([sys.executable, "-m", "freehand", "web", "--json"], cwd=tmp_path, stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE, text=True, env={**os.environ})
+                            stderr=subprocess.PIPE, text=True, env={**os.environ}, **group)
     try:
         started = json.loads(proc.stdout.readline())
         assert started["url"].startswith("http://127.0.0.1:") and "?token=" in started["url"]
@@ -376,7 +377,8 @@ def test_the_web_command_prints_its_address_as_json_and_stops_on_an_interrupt(tm
                                          headers={"Authorization": f"Bearer {token}"})
         with urllib.request.urlopen(request, timeout=20) as resp:
             assert json.loads(resp.read())["cwd"] == str(tmp_path.resolve())
-        proc.send_signal(signal.SIGINT)
+        # Windows lets a program send a process group Ctrl-Break, not Ctrl-C; it stops Freehand the same way
+        proc.send_signal(signal.CTRL_BREAK_EVENT if os.name == "nt" else signal.SIGINT)
         assert proc.wait(20) == 0
     finally:
         if proc.poll() is None:
@@ -732,7 +734,6 @@ def test_the_sidebar_lists_projects_with_their_sessions_and_one_is_added_and_tak
 def test_shift_enter_in_a_list_starts_the_next_item(tmp_path):
     """The composer's list continuation, run as it ships (node is not a dependency; skipped without it)."""
     import shutil
-    import subprocess
     from pathlib import Path
     if not shutil.which("node"):
         pytest.skip("node is not installed")
@@ -742,7 +743,7 @@ def test_shift_enter_in_a_list_starts_the_next_item(tmp_path):
              ("plain text", None), ("1. ab", 4), ("1. ab", 1)]
     script = fn + "\nconst cases = " + json.dumps(cases) + ";\nconsole.log(JSON.stringify(cases.map(([t, at]) => " \
         "continueList(t, at === null ? t.length : at))));"
-    out = json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
+    out = json.loads(run_node("node", script, capture_output=True, text=True, check=True).stdout)
     assert out == [{"text": "1. buy milk\n2. ", "at": 15},
                    {"text": "note\n  9) nine\n  10) ", "at": 21},
                    {"text": "1. a\n", "at": 5},                       # an empty item ends the list
@@ -916,13 +917,12 @@ def test_an_image_the_model_shows_is_read_only_from_the_work_or_temp_folders(pro
 
 def test_markdown_shows_a_local_image_and_leaves_one_on_the_web_a_link(tmp_path):
     import shutil
-    import subprocess
     from pathlib import Path as P
     if not shutil.which("node"):
         pytest.skip("node is not installed")
     md = (P(server.__file__).parent / "web" / "md.js").read_text(encoding="utf-8")
     script = md + "\nconsole.log(markdown('Here: ![the chart](out/chart.png) and ![x](https://example.com/a.png)'));"
-    out = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout
+    out = run_node("node", script, capture_output=True, text=True, check=True).stdout
     assert '<img class="md-img" alt="the chart" data-path="out/chart.png">' in out
     # the picture on the web is not fetched; the link carries only its site's icon
     web = out.split(" and ")[1]

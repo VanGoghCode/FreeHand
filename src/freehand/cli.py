@@ -957,6 +957,9 @@ def cmd_web(args: argparse.Namespace) -> int:
         if not args.no_open:
             import webbrowser
             webbrowser.open(url)
+    import signal
+    if hasattr(signal, "SIGBREAK"):    # Windows: Ctrl-Break, the one a program can send, stops it as Ctrl-C does
+        signal.signal(signal.SIGBREAK, signal.default_int_handler)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
