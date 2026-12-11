@@ -6,7 +6,7 @@ interface, `freehand -p`, `freehand web`, `freehand acp`, the integrated termina
 ## Install
 
 ```powershell
-powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/VanGoghCode/FreeHand/main/install.ps1 | iex"
+powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/VanGoghCode/FreeHand/windows-native/install.ps1 | iex"
 ```
 
 The script installs Git for Windows with winget when it is missing, installs uv when it is missing, then Freehand
@@ -50,6 +50,9 @@ Program Files or `%LOCALAPPDATA%\Programs`; MSYS2 in `C:\msys64`; another `bash`
   `freehand doctor` does not check them there.
 - **Persistent MCP servers** (`"persistent": true`) need Unix sockets, which Python on Windows lacks: such a server is
   started per use instead. Session MCP servers from an ACP client use a loopback socket guarded by a random token.
+- **Editor.** Ctrl-G and `/context` open `$VISUAL` or `$EDITOR`, whose backslashes are folder separators
+  (`C:\Tools\vim.exe -f`; quote a path with spaces). With neither set: Git's `nano`, else Notepad.
+- **Stopping `freehand web`.** Ctrl-C in its console, or Ctrl-Break, which is what another program can send it.
 
 ## ARM64 notes
 
@@ -66,3 +69,32 @@ npm install
 npm run bundle:cli                      # with an ARM64 Python on an ARM64 PC
 npx electron-builder --win --arm64      # or --x64 on an x64 PC
 ```
+
+## Keeping this fork up to date
+
+Native Windows support lives on the fork's `windows-native` branch. `main` stays exactly upstream's `main`, so
+syncing it never conflicts. The Windows changes are mostly new files (`runtime/oscompat.py`, `conpty.py`,
+`install.ps1`, this page); in upstream's files they swap a POSIX call for its `oscompat` counterpart.
+
+```powershell
+pwsh scripts/sync-upstream.ps1
+```
+
+It fetches `upstream`, fast-forwards `main`, merges `main` into `windows-native` (a merge, not a rebase, so the
+branch installs follow is never rewritten), and runs the Windows checks. It pushes nothing. Done by hand:
+
+```powershell
+git fetch upstream
+git switch main;           git merge --ff-only upstream/main
+git switch windows-native; git merge main
+uv sync --extra dev; $env:PYTHONUTF8 = "1"; uv run pytest -q
+git push origin main windows-native
+```
+
+When a merge conflicts, upstream changed a line the Windows work also changed. Keep upstream's change, written
+with the `oscompat` call. `rerere` (the script turns it on) replays that resolution at later syncs.
+`tests/test_portability.py` names any new upstream code that calls what POSIX alone has (`fcntl`, `os.killpg`,
+`bash -lc`, `os.replace`), so it can be ported before it breaks Windows.
+
+Getting these changes merged upstream would end the syncing: once `microsoft/FreeHand` has them, the fork is
+no longer needed.
