@@ -92,7 +92,8 @@ git push origin main windows-native
 ```
 
 When a merge conflicts, upstream changed a line the Windows work also changed. Keep upstream's change, written
-with the `oscompat` call. `rerere` (the script turns it on) replays that resolution at later syncs.
+with the `oscompat` call, commit, and run `pwsh scripts/sync-upstream.ps1 -Check`. `rerere` (the script turns it
+on) replays that resolution at later syncs.
 `tests/test_portability.py` names any new upstream code that calls what POSIX alone has (`fcntl`, `os.killpg`,
 `bash -lc`, `os.replace`), so it can be ported before it breaks Windows.
 
