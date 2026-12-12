@@ -6,7 +6,7 @@ interface, `freehand -p`, `freehand web`, `freehand acp`, the integrated termina
 ## Install
 
 ```powershell
-powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/VanGoghCode/FreeHand/windows-native/install.ps1 | iex"
+powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/VanGoghCode/FreeHand/main/install.ps1 | iex"
 ```
 
 The script installs Git for Windows with winget when it is missing, installs uv when it is missing, then Freehand
@@ -72,23 +72,21 @@ npx electron-builder --win --arm64      # or --x64 on an x64 PC
 
 ## Keeping this fork up to date
 
-Native Windows support lives on the fork's `windows-native` branch. `main` stays exactly upstream's `main`, so
-syncing it never conflicts. The Windows changes are mostly new files (`runtime/oscompat.py`, `conpty.py`,
-`install.ps1`, this page); in upstream's files they swap a POSIX call for its `oscompat` counterpart.
+The fork (github.com/VanGoghCode/FreeHand) has one branch, `main`: upstream's `main` plus native Windows support.
+The Windows changes are mostly new files (`runtime/oscompat.py`, `conpty.py`, `install.ps1`, this page); in
+upstream's files they swap a POSIX call for its `oscompat` counterpart, so upstream's changes seldom conflict.
 
 ```powershell
 pwsh scripts/sync-upstream.ps1
 ```
 
-It fetches `upstream`, fast-forwards `main`, merges `main` into `windows-native` (a merge, not a rebase, so the
-branch installs follow is never rewritten), and runs the Windows checks. It pushes nothing. Done by hand:
+It fetches `upstream` and merges `upstream/main` into `main` (a merge, not a rebase, so the history installs follow
+is never rewritten), then runs the Windows checks. It pushes nothing. Done by hand:
 
 ```powershell
-git fetch upstream
-git switch main;           git merge --ff-only upstream/main
-git switch windows-native; git merge main
+git switch main; git fetch upstream; git merge upstream/main
 uv sync --extra dev; $env:PYTHONUTF8 = "1"; uv run pytest -q
-git push origin main windows-native
+git push origin main
 ```
 
 When a merge conflicts, upstream changed a line the Windows work also changed. Keep upstream's change, written

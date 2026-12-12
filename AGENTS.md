@@ -65,8 +65,8 @@ This checkout is a fork that adds native Windows (ARM64 and x64) support, withou
 
 - Remotes: `origin` is the fork, github.com/VanGoghCode/FreeHand: push there. `upstream` is microsoft/FreeHand:
   fetch only. Never push to it or open pull requests or issues there unless asked.
-- Branches: `main` is upstream's `main` exactly; never commit to it. `windows-native` is `main` plus the Windows
-  work. All work happens on `windows-native`, and installs (`install.ps1`, the README) follow it.
+- One branch: `main`, the fork's default, is upstream's `main` plus the Windows work. All work is committed there;
+  installs (`install.ps1`, the README, `freehand update`) follow it. Do not create other branches on `origin`.
 - Windows code goes through `src/freehand/runtime/oscompat.py`, not POSIX calls (`fcntl`, `os.killpg`,
   `start_new_session`, `bash -lc`, `os.replace`); `tests/test_portability.py` enforces this. On Windows, run tests
   with `PYTHONUTF8=1`. Details: `docs/windows.md`.
@@ -74,20 +74,20 @@ This checkout is a fork that adds native Windows (ARM64 and x64) support, withou
 ### Taking the latest pull from upstream
 
 When the person asks to take the latest pull, sync with upstream or update the fork, that request includes pushing
-both branches to `origin` once the checks pass:
+`main` to `origin` once the checks pass:
 
-1. On `windows-native` with a clean working tree. Commit your own work first; do not stash, reset or discard
-   changes you did not make: ask.
-2. Run `pwsh scripts/sync-upstream.ps1`. It fast-forwards `main` to `upstream/main`, merges `main` into
-   `windows-native` and runs the Windows checks. "Already up to date": nothing to push; say so.
+1. On `main` with a clean working tree. Commit your own work first; do not stash, reset or discard changes you did
+   not make: ask.
+2. Run `pwsh scripts/sync-upstream.ps1`. It merges `upstream/main` into `main` and runs the Windows checks.
+   "Already up to date": nothing to push; say so.
 3. On a conflict: keep upstream's change and the Windows support both, writing upstream's new code with the
    `oscompat` call. Never resolve by taking upstream's side of a file wholesale, and never delete Windows files:
    `runtime/oscompat.py`, `conpty.py`, `install.ps1`, `scripts/sync-upstream.ps1`, `docs/windows.md`,
    `.gitattributes`, `tests/test_oscompat.py`, `tests/test_conpty.py`, `tests/test_portability.py`. Commit the merge,
    then run `pwsh scripts/sync-upstream.ps1 -Check`.
 4. When a check fails (often `test_portability` naming new upstream code that calls what POSIX alone has): port it to
-   `oscompat` with a test, commit on `windows-native`, and run `-Check` again. Push only when the checks pass.
-5. Push with `git push origin main windows-native`, then report what came from upstream and any conflict resolved.
+   `oscompat` with a test, commit on `main`, and run `-Check` again. Push only when the checks pass.
+5. Push with `git push origin main`, then report what came from upstream and any conflict resolved.
 
-Never force-push, rebase `windows-native`, delete a branch, or move `main` anywhere but `upstream/main`. If `main`
-has commits upstream does not have, the script stops: ask before moving them.
+Never force-push, rebase or reset `main` to upstream's: that would delete the Windows support. If the push is
+refused because `origin/main` has commits this checkout lacks, fetch and merge `origin/main` first; do not force.

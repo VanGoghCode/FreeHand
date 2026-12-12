@@ -66,7 +66,7 @@ curl -LsSf https://raw.githubusercontent.com/microsoft/FreeHand/main/install.sh 
 On Windows, in PowerShell:
 
 ```powershell
-powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/VanGoghCode/FreeHand/windows-native/install.ps1 | iex"
+powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/VanGoghCode/FreeHand/main/install.ps1 | iex"
 ```
 
 See [Native Windows](docs/windows.md) for what runs where.

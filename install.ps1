@@ -1,15 +1,15 @@
 # Install Freehand on native Windows (ARM64 or x64) with uv, which also provides the Python it runs on.
 #
 # In PowerShell (with -ExecutionPolicy ByPass if scripts are blocked):
-#   irm https://raw.githubusercontent.com/VanGoghCode/FreeHand/windows-native/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/VanGoghCode/FreeHand/main/install.ps1 | iex
 #
 # The model's commands run in bash: Git for Windows' bash, installed with winget when it is missing.
 # FREEHAND_INSTALL_SPEC picks something else to install, for example a local checkout. Run it again, or
 # `freehand update`, to upgrade.
 $ErrorActionPreference = "Stop"
 
-# Native Windows support lives on this fork's windows-native branch until it is merged upstream.
-$spec = "git+https://github.com/VanGoghCode/FreeHand@windows-native"
+# Native Windows support lives in this fork (VanGoghCode/FreeHand) until it is merged upstream.
+$spec = "git+https://github.com/VanGoghCode/FreeHand"
 if ($env:FREEHAND_INSTALL_SPEC) { $spec = $env:FREEHAND_INSTALL_SPEC }
 
 # A native Python for this machine: on ARM64 an x64 one would run emulated, and slower.
