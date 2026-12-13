@@ -115,10 +115,38 @@ def shell_argv(command: str, login: bool = True) -> Iterator[list[str]]:
 def shell_env(env: Union[dict, None] = None) -> Union[dict, None]:
     """The environment for shell_argv's bash (*env*, else this process's). On Windows with CHERE_INVOKING set: without
     it MSYS2's login profile changes to the home folder (Git for Windows' does not), so a command would not run in
-    the folder it was started in. The profile unsets it again."""
+    the folder it was started in. The profile unsets it again. And with LANG set when no locale variable is, to the
+    value the profile would give it (see _LANG)."""
     if not WINDOWS:
         return env
-    return {**(os.environ if env is None else env), "CHERE_INVOKING": "1"}
+    env = {**(os.environ if env is None else env), "CHERE_INVOKING": "1"}
+    if not any(v for k, v in env.items() if k.upper() in ("LANG", "LC_ALL", "LC_CTYPE")):
+        lang = _profile_lang()
+        if lang:
+            env["LANG"] = lang
+    return env
+
+
+# MSYS2's login profile (and Git for Windows', from it) runs /etc/profile.d/lang.sh, which sets LANG to what
+# `locale -uU` prints when no locale variable is set: a program started for that alone, about 50 ms of every command
+# here. `locale -uU` reads the Windows user's setting, not the environment, so it is asked once; set ahead to that
+# value, LANG is left as it is by the profile, and a command sees the same shell either way.
+_LANG = 'case "$(< /etc/profile.d/lang.sh)" in *"locale -uU"*) exec /usr/bin/locale -uU;; esac'
+_lang: dict[str, str] = {}
+
+
+def _profile_lang() -> str:
+    """The LANG this bash's login profile sets when no locale variable is set, or "" when it sets none or that could
+    not be told (then the profile is left to set it, as before)."""
+    b = bash()
+    if b not in _lang:
+        try:
+            out = subprocess.run([b, "-c", _LANG], capture_output=True, stdin=subprocess.DEVNULL, timeout=10,
+                                 creationflags=CREATE_NO_WINDOW).stdout.decode("ascii").rstrip("\n")
+        except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
+            out = ""
+        _lang[b] = out if out and all(c.isalnum() or c in "_.@-" for c in out) else ""
+    return _lang[b]
 
 
 # ---- process groups ------------------------------------------------------------------------------------------------ #

@@ -203,9 +203,63 @@ MSYS2_BASH = r"C:\msys64\usr\bin\bash.exe"
 
 
 def test_the_login_shell_is_told_to_stay_in_the_folder_it_starts_in(monkeypatch):
+    monkeypatch.setattr(oscompat, "_lang", {oscompat.bash(): ""})
     env = oscompat.shell_env({"PATH": "/bin"})
     assert env == ({"PATH": "/bin", "CHERE_INVOKING": "1"} if os.name == "nt" else {"PATH": "/bin"})
     assert oscompat.shell_env() is None if os.name != "nt" else oscompat.shell_env()["CHERE_INVOKING"] == "1"
+
+
+def test_lang_is_set_ahead_only_where_the_login_profile_would_set_it(monkeypatch):
+    monkeypatch.setattr(oscompat, "WINDOWS", True)
+    monkeypatch.setattr(oscompat, "_lang", {oscompat.bash(): "en_US.UTF-8"})
+    assert oscompat.shell_env({"PATH": "/bin"}) == {"PATH": "/bin", "CHERE_INVOKING": "1", "LANG": "en_US.UTF-8"}
+    assert oscompat.shell_env({"LANG": ""})["LANG"] == "en_US.UTF-8"      # lang.sh takes an empty one for none
+    for name in ("LANG", "LC_ALL", "LC_CTYPE", "Lc_All"):
+        assert oscompat.shell_env({name: "C"}) == {name: "C", "CHERE_INVOKING": "1"}
+    monkeypatch.setattr(oscompat, "_lang", {oscompat.bash(): ""})          # a bash whose profile sets none
+    assert oscompat.shell_env({"PATH": "/bin"}) == {"PATH": "/bin", "CHERE_INVOKING": "1"}
+
+
+@pytest.mark.parametrize("result", [OSError("no bash"), subprocess.TimeoutExpired("bash", 10), b"", b"C\n\x1b]0;x",
+                                    b"\xff\xfe", b"en_US.UTF-8\n"])
+def test_the_profile_s_lang_is_asked_once_and_anything_odd_leaves_it_to_the_profile(monkeypatch, result):
+    calls = []
+
+    def run(argv, **kwargs):
+        calls.append(argv)
+        if isinstance(result, Exception):
+            raise result
+        return subprocess.CompletedProcess(argv, 0, result, b"")
+    monkeypatch.setattr(oscompat, "_lang", {})
+    monkeypatch.setattr(oscompat.subprocess, "run", run)
+    expected = "en_US.UTF-8" if result == b"en_US.UTF-8\n" else ""
+    assert oscompat._profile_lang() == expected and oscompat._profile_lang() == expected
+    assert len(calls) == 1 and calls[0][1:] == ["-c", oscompat._LANG]
+
+
+# What a command can see of its shell: variables (not those that change by themselves), functions, options, aliases
+SHELL_STATE = ("declare -p | grep -Ev '^declare [-a-zA-Z]+ (BASH_[A-Z_]+|BASHPID|EPOCH[A-Z]+|RANDOM|SRANDOM|SECONDS|"
+               "LINENO|_|PPID|PIPESTATUS|FUNCNAME|BASH_COMMAND)='; declare -F; shopt -p; set +o; alias; umask")
+
+
+@pytest.mark.skipif(os.name != "nt", reason="MSYS2's login profile")
+@needs_bash
+def test_a_command_sees_the_same_shell_with_lang_set_ahead(tmp_path):
+    if not oscompat._profile_lang():
+        pytest.skip("this bash's login profile sets no LANG")
+    clean = {k: v for k, v in os.environ.items() if k.upper() not in ("LANG", "LC_ALL", "LC_CTYPE")}
+
+    def state(env):
+        with oscompat.shell_argv(SHELL_STATE) as argv:
+            done = subprocess.run(argv, env=env, cwd=tmp_path, capture_output=True, stdin=subprocess.DEVNULL)
+        assert done.returncode == 0, done.stderr
+        return done.stdout
+    ahead = oscompat.shell_env(clean)
+    assert ahead["LANG"] == oscompat._profile_lang()
+    profile_sets_it = {k: v for k, v in ahead.items() if k != "LANG"}
+    seen = state(ahead)
+    assert b"declare -x LANG=" in seen and b"login_shell" in seen
+    assert seen == state(profile_sets_it)
 
 
 @pytest.mark.skipif(not os.path.isfile(MSYS2_BASH), reason="MSYS2's bash")
