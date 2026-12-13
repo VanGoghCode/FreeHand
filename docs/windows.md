@@ -94,6 +94,10 @@ with the `oscompat` call, commit, and run `pwsh scripts/sync-upstream.ps1 -Check
 on) replays that resolution at later syncs.
 `tests/test_portability.py` names any new upstream code that calls what POSIX alone has (`fcntl`, `os.killpg`,
 `bash -lc`, `os.replace`), so it can be ported before it breaks Windows.
+The checks also run the fork's performance tests (`test_transcript_io`, `test_calltrace`, `test_startup`,
+`test_terminal_scrollback`, `test_web_server_extras`): one fails when an upstream change undoes that work, for
+example an eager `from freehand import ui` in `control.py`, which brings the terminal interface back into the start
+of `freehand web` and `freehand acp`. Keep upstream's change and redo it on top of that work, as for a POSIX call.
 
 Getting these changes merged upstream would end the syncing: once `microsoft/FreeHand` has them, the fork is
 no longer needed.

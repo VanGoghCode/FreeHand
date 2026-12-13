@@ -244,3 +244,23 @@ def test_sync_upstream_stops_when_uv_sync_fails(tmp_path):
     done = run_sync(fork, "-Check", path=f"{fake}{os.pathsep}{os.environ['PATH']}")
     assert done.returncode != 0 and "uv sync failed" in done.stdout + done.stderr
     assert [line.split()[0] for line in log.read_text().splitlines()] == ["sync"]     # no tests on old dependencies
+
+
+@PWSH
+def test_sync_upstream_checks_the_windows_work_and_the_performance_work(tmp_path):
+    fork = fork_checkout(tmp_path)
+    fake = tmp_path / "fake-bin"
+    fake.mkdir()
+    log = tmp_path / "uv-args"
+    if os.name == "nt":
+        (fake / "uv.cmd").write_text(f'@echo off\r\necho %* >> "{log}"\r\nexit /b 0\r\n')
+    else:
+        (fake / "uv").write_text(f'#!/bin/sh\necho "$@" >> "{log}"\nexit 0\n')
+        (fake / "uv").chmod(0o755)
+    done = run_sync(fork, "-Check", path=f"{fake}{os.pathsep}{os.environ['PATH']}")
+    assert done.returncode == 0, done.stdout + done.stderr
+    run = next(line.split() for line in log.read_text().splitlines() if line.startswith("run"))
+    for name in ("test_portability", "test_oscompat", "test_conpty", "test_transcript_io", "test_calltrace",
+                 "test_startup", "test_terminal_scrollback", "test_web_server_extras"):
+        assert f"tests/{name}.py" in run
+        assert (SYNC.parents[1] / "tests" / f"{name}.py").is_file()

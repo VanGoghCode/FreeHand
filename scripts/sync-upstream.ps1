@@ -18,9 +18,12 @@ function Invoke-Checks {
     uv sync --extra dev                                    # upstream may have added a dependency
     if ($LASTEXITCODE -ne 0) { throw "uv sync failed: the checks would run on the old dependencies." }
     $env:PYTHONUTF8 = "1"
-    # test_portability names any new upstream code that calls what POSIX alone has (fcntl, killpg, bash -lc, ...)
+    # test_portability names any new upstream code that calls what POSIX alone has (fcntl, killpg, bash -lc, ...);
+    # the second line, the fork's performance work: an upstream change that undoes it fails one of these
     uv run pytest -q tests/test_portability.py tests/test_oscompat.py tests/test_conpty.py tests/test_runtime.py `
-        tests/test_hardening.py tests/test_acp.py
+        tests/test_hardening.py tests/test_acp.py `
+        tests/test_transcript_io.py tests/test_calltrace.py tests/test_startup.py tests/test_terminal_scrollback.py `
+        tests/test_web_server_extras.py
     if ($LASTEXITCODE -ne 0) {
         Write-Host "A check failed: fix it on main, commit, and run this again with -Check." -ForegroundColor Yellow
         exit 1
