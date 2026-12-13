@@ -170,6 +170,35 @@ def test_a_windows_editor_command_keeps_its_backslashes(tmp_path):
     assert oscompat.program(["no-such-program-anywhere"]) == ["no-such-program-anywhere"]
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Job Objects")
+def test_a_command_does_not_run_before_it_is_in_its_job(tmp_path, monkeypatch):
+    # Git's bin\bash.exe is a launcher: the bash it starts at once must already be in the job kill_tree ends
+    marker, seen = tmp_path / "ran", []
+    real = oscompat._hold_in_job
+
+    def hold(proc):
+        time.sleep(1)
+        seen.append(marker.exists())
+        real(proc)
+
+    monkeypatch.setattr(oscompat, "_hold_in_job", hold)
+    p = oscompat.popen([sys.executable, "-c", f"open({str(marker)!r}, 'w').close()"])
+    assert p.wait(30) == 0 and marker.exists()
+    assert seen == [False]
+
+    def broken(proc):
+        raise RuntimeError("no job")
+
+    monkeypatch.setattr(oscompat, "_hold_in_job", broken)            # whatever happens, it is not left suspended
+    marker.unlink()
+    with pytest.raises(RuntimeError):
+        oscompat.popen([sys.executable, "-c", f"open({str(marker)!r}, 'w').close()"])
+    deadline = time.monotonic() + 30
+    while not marker.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert marker.exists()
+
+
 MSYS2_BASH = r"C:\msys64\usr\bin\bash.exe"
 
 

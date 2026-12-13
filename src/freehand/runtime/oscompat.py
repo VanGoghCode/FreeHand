@@ -35,6 +35,7 @@ CREATE_NEW_PROCESS_GROUP = 0x00000200
 CREATE_NO_WINDOW = 0x08000000
 DETACHED_PROCESS = 0x00000008
 CREATE_BREAKAWAY_FROM_JOB = 0x01000000
+CREATE_SUSPENDED = 0x00000004
 
 
 # ---- bash ---------------------------------------------------------------------------------------------------------- #
@@ -140,17 +141,22 @@ def popen(argv: Any, **kwargs: Any) -> subprocess.Popen:
     """subprocess.Popen in a process group of its own (group_kwargs, unless the caller set creationflags or
     start_new_session), whose whole tree kill_tree() can kill."""
     if WINDOWS:
-        kwargs.setdefault("creationflags", group_kwargs()["creationflags"])
+        # Suspended until it is in its job: Git's bin\bash.exe is a launcher, and the bash it starts at once would
+        # otherwise often be outside the job, out of kill_tree's reach.
+        kwargs["creationflags"] = kwargs.get("creationflags", group_kwargs()["creationflags"]) | CREATE_SUSPENDED
         try:
             proc = subprocess.Popen(argv, **kwargs)
         except OSError as e:
-            if "creationflags" in kwargs and kwargs["creationflags"] & CREATE_BREAKAWAY_FROM_JOB:
+            if kwargs["creationflags"] & CREATE_BREAKAWAY_FROM_JOB:
                 # This process's own job does not allow breakaway: start the child in it instead.
                 kwargs["creationflags"] &= ~CREATE_BREAKAWAY_FROM_JOB
                 proc = subprocess.Popen(argv, **kwargs)
             else:
                 raise e
-        _hold_in_job(proc)
+        try:
+            _hold_in_job(proc)
+        finally:
+            _resume(proc)
         return proc
     kwargs.setdefault("start_new_session", True)
     return subprocess.Popen(argv, **kwargs)
@@ -168,6 +174,9 @@ if WINDOWS:
     _k32.CloseHandle.argtypes = (wintypes.HANDLE,)
     _k32.LockFileEx.argtypes = (wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD, wintypes.DWORD, wintypes.DWORD,
                                 wintypes.LPVOID)
+    _ntdll = ctypes.WinDLL("ntdll")
+    _ntdll.NtResumeProcess.argtypes = (wintypes.HANDLE,)
+    _ntdll.NtResumeProcess.restype = ctypes.c_long
     _k32.UnlockFileEx.argtypes = (wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID)
 
     class _OVERLAPPED(ctypes.Structure):
@@ -190,6 +199,16 @@ def _hold_in_job(proc: subprocess.Popen) -> None:
         return
     _jobs[proc.pid] = job
     weakref.finalize(proc, _release_job, proc.pid, job)
+
+
+def _resume(proc: subprocess.Popen) -> None:
+    """Let a process started suspended run (Popen keeps no handle to its thread, so the process is resumed). One
+    that cannot be resumed would wait forever: it is killed, and the error raised."""
+    status = _ntdll.NtResumeProcess(int(proc._handle))  # type: ignore[attr-defined]
+    if status != 0:
+        with contextlib.suppress(OSError):
+            proc.kill()
+        raise OSError(f"could not start {proc.args!r}: NtResumeProcess failed ({status & 0xFFFFFFFF:#x})")
 
 
 def _release_job(pid: int, job: int) -> None:
