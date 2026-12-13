@@ -98,3 +98,19 @@ def isolated_home(tmp_path, monkeypatch):
     monkeypatch.setattr("freehand.ui.WARM", False)
     monkeypatch.setattr("freehand.ui._models_seen", {})
     return home
+
+
+@pytest.fixture
+def batch_editor(tmp_path, monkeypatch):
+    """A `code` that is code.cmd, as VS Code's is on Windows: first on PATH, it writes the words it was given to
+    the returned file (JSON) and starts nothing else."""
+    import sys
+    if os.name != "nt":
+        pytest.skip("Windows batch files")
+    bin_dir = tmp_path / "editor-bin"
+    bin_dir.mkdir()
+    seen = bin_dir / "argv.json"
+    (bin_dir / "dump.py").write_text(f"import json, sys\nopen({str(seen)!r}, 'w').write(json.dumps(sys.argv[1:]))\n")
+    (bin_dir / "code.cmd").write_text(f'@echo off\r\n"{sys.executable}" "{bin_dir / "dump.py"}" %*\r\n')
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    return seen

@@ -377,13 +377,26 @@ def default_editor() -> str:
     return "vi"
 
 
-def program(argv: list) -> list:
+def program(argv: list) -> Union[list, str]:
     """*argv* ready to start: on Windows a program on PATH found with its extension (code is code.cmd), which
-    CreateProcess does not look for."""
-    if WINDOWS and argv:
-        import shutil
-        return [shutil.which(argv[0]) or argv[0], *argv[1:]]
-    return argv
+    CreateProcess does not look for.
+
+    A .cmd or .bat file is run by cmd.exe, which takes &, |, < and > outside double quotes in an argument (a file
+    named notes&calc&.md) as commands of its own. So for one this returns the command line, every word quoted, and
+    raises ValueError for a word that quoting does not keep from cmd.exe: % (it expands %NAME% before it reads
+    quotes, so the value could end one), " and line breaks."""
+    if not (WINDOWS and argv):
+        return argv
+    words = [shutil.which(argv[0]) or argv[0], *argv[1:]]
+    if os.path.splitext(words[0])[1].lower() not in (".cmd", ".bat"):
+        return words
+    for word in words:
+        bad = sorted(set(word) & set('%"\r\n\0'))
+        if bad:
+            raise ValueError(f"{os.path.basename(words[0])} is a batch file, which would misread the {bad[0]!r} "
+                             f"in {word!r}")
+    # A backslash before the closing quote would escape it for the program's own parsing of its command line.
+    return " ".join('"' + w + "\\" * (len(w) - len(w.rstrip("\\"))) + '"' for w in words)
 
 
 def native_path(path: str) -> str:

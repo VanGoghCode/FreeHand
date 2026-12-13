@@ -1,4 +1,5 @@
 """The platform layer: bash, process trees, locks and paths behave alike on POSIX and native Windows."""
+import json
 import os
 import subprocess
 import sys
@@ -167,6 +168,24 @@ def test_a_windows_editor_command_keeps_its_backslashes(tmp_path):
     found = oscompat.program(["cmd", "/c"])                                     # found with its extension
     assert found[0].lower().endswith("cmd.exe") and found[1:] == ["/c"]
     assert oscompat.program(["no-such-program-anywhere"]) == ["no-such-program-anywhere"]
+
+
+@pytest.mark.parametrize("name", ["a&mkdir pwned&b.md", "x|y^z<w>.md", "with space & more.md", "(paren)!.md",
+                                  "trailing\\", "C:\\"])
+def test_a_batch_file_gets_each_word_as_it_was_and_cmd_runs_nothing_else(name, batch_editor, tmp_path):
+    # code.cmd runs in cmd.exe, which would take & and | in a file's name as commands of its own
+    command = oscompat.program(["code", "--goto", name])
+    assert isinstance(command, str)
+    subprocess.run(command, cwd=tmp_path, timeout=60, check=True)
+    assert json.loads(batch_editor.read_text()) == ["--goto", name]
+    assert not (tmp_path / "pwned").exists()
+
+
+@pytest.mark.parametrize("name", ["100%PATH%.md", "50%.md", 'a"b', "two\nlines"])
+def test_a_batch_file_is_not_given_a_word_cmd_would_expand_or_end_early(name, batch_editor):
+    with pytest.raises(ValueError, match="batch file"):
+        oscompat.program(["code", name])
+    assert oscompat.program(["cmd", "100%PATH%.md"])[1:] == ["100%PATH%.md"]     # an .exe parses its own words
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX command lines")

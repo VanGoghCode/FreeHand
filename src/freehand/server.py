@@ -223,13 +223,15 @@ def linked_file_action(path: Path, action: str, *, browser_url: str = "", editor
             os.startfile(target)
             return
         # Paths are absolute, separate argv entries: spaces, quotes and shell syntax are just filename characters.
-        if sys.platform == "win32" and action == "editor":
-            args[0] = shutil.which(args[0]) or args[0]     # code.cmd: CreateProcess finds it only by its full name
-        result = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        # On Windows the editor is code.cmd and the like, which cmd.exe runs: program() quotes for it.
+        command = oscompat.program(args) if sys.platform == "win32" and action == "editor" else args
+        result = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL, timeout=10)
         # explorer.exe exits 1 even when it has shown the file.
         if result.returncode and not (sys.platform == "win32" and args[0] == "explorer.exe"):
             raise ApiError(409, "The system could not open this file. Check that a suitable application is installed.")
+    except ValueError as exc:
+        raise ApiError(409, f"The editor cannot be given this file's name: {exc}. Open it from the editor.") from None
     except (OSError, subprocess.TimeoutExpired):
         raise ApiError(409, "The system could not open this file. Use Download or Copy path instead.") from None
 

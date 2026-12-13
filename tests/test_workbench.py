@@ -328,14 +328,30 @@ def test_git_commit_branch_remote_configuration_and_history(client):
     assert post(client, "git", sid, action="push")[0] == 400  # no network operation without an explicit user action
 
 
+def test_a_file_name_with_cmd_syntax_reaches_a_batch_file_editor_as_it_is(client, batch_editor):
+    sid = create(client)
+    cwd = client.hub.controller(sid).cwd
+    (cwd / "a&mkdir pwned&b.md").write_text("x\n")
+    assert post(client, "editor", sid, editor="code", path="a&mkdir pwned&b.md", line=3)[0] == 200
+    assert json.loads(batch_editor.read_text()) == ["--goto", f"{cwd / 'a&mkdir pwned&b.md'}:3"]
+    assert not (cwd / "pwned").exists()
+    (cwd / "100%PATH%.md").write_text("x\n")
+    status, data = post(client, "editor", sid, editor="code", path="100%PATH%.md")
+    assert status == 409 and "batch file" in data["error"]
+
+
 def test_editor_argv_and_busy_folder_writes(client, monkeypatch):
     sid = create(client)
     c = client.hub.controller(sid)
     (c.cwd / "a space.py").write_text("pass\n")
     calls = []
-    monkeypatch.setattr(workbench, "run", lambda cwd, args, timeout=20: calls.append(args) or "")
+    monkeypatch.setattr(workbench, "run", lambda cwd, args, timeout=20, name="": calls.append(args) or "")
     assert post(client, "editor", sid, editor="code", path="a space.py", line=7)[0] == 200
-    assert [[Path(calls[0][0]).stem.lower(), *calls[0][1:]]] == [["code", "--goto", str(c.cwd / "a space.py") + ":7"]]
+    if isinstance(calls[0], str):                     # Windows, where code is code.cmd: a command line for cmd.exe
+        assert calls[0].endswith(' "--goto" "' + str(c.cwd / "a space.py") + ':7"')
+    else:
+        assert [[Path(calls[0][0]).stem.lower(), *calls[0][1:]]] == [
+            ["code", "--goto", str(c.cwd / "a space.py") + ":7"]]
     assert post(client, "editor", sid, editor="arbitrary-executable")[0] == 400
     c.busy = True
     try:

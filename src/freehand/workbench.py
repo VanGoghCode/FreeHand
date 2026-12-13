@@ -74,7 +74,7 @@ def all_records(trash: bool = False) -> list[dict]:
             if p.is_dir() and not p.is_symlink() and (p / "session.json").is_file()]
 
 
-def run(cwd: Path, args: list[str], timeout: int = 20) -> str:
+def run(cwd: Path, args: list[str] | str, timeout: int = 20, *, name: str = "") -> str:
     try:
         result = subprocess.run(args, cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True,
                                 encoding="utf-8", errors="replace", timeout=timeout,
@@ -83,7 +83,7 @@ def run(cwd: Path, args: list[str], timeout: int = 20) -> str:
     except subprocess.TimeoutExpired:
         raise WorkbenchError("The operation timed out. Check the terminal before trying it again.", 409) from None
     except OSError:
-        raise WorkbenchError(f"Could not start {args[0]}. Is it installed?", 409) from None
+        raise WorkbenchError(f"Could not start {name or args[0]}. Is it installed?", 409) from None
     require(result.returncode == 0, (result.stderr or result.stdout or "The operation failed.")[-4000:], 409)
     return result.stdout[:1_000_000]
 
@@ -627,12 +627,16 @@ class Workbench:
             require(editor in ("code", "cursor", "windsurf", "zed"), "Choose a supported editor.")
             target = inside(cwd, data.get("path") or ".")
             line = int(data.get("line") or 1)
-            # On Windows `code` is code.cmd, which CreateProcess finds only by its full name.
-            program = (shutil.which(editor) or editor) if sys.platform == "win32" else editor
-            args = [program, str(target)]
+            args = [editor, str(target)]
             if target.is_file() and editor != "zed":
-                args = [program, "--goto", f"{target}:{max(1, line)}"]
-            run(cwd, args)
+                args = [editor, "--goto", f"{target}:{max(1, line)}"]
+            # On Windows `code` is code.cmd, which cmd.exe runs: program() finds it and quotes for it.
+            try:
+                command = oscompat.program(args) if sys.platform == "win32" else args
+            except ValueError as exc:
+                raise WorkbenchError(f"The editor cannot be given this file's name: {exc}. Open it from the editor.",
+                                     409) from None
+            run(cwd, command, name=editor)
             return {"ok": True}
         if action in ("save-as", "promote"):
             self.idle_folder(cwd)

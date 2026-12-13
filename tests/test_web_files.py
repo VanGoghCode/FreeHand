@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from html import escape
+import json
 import os
 import subprocess
 import threading
@@ -425,3 +426,15 @@ def test_the_page_may_load_site_icons_and_nothing_else_remote(tmp_path):
         c.close()
     assert "img-src 'self' data: blob: https://www.google.com https://*.gstatic.com;" in policy
     assert "default-src 'self';" in policy
+
+
+def test_open_in_editor_hands_a_batch_file_editor_the_name_and_runs_nothing_else(tmp_path, batch_editor):
+    target = tmp_path / "notes&mkdir pwned&.md"
+    target.write_text("# notes\n")
+    server.linked_file_action(target, "editor", editor="code")
+    assert json.loads(batch_editor.read_text()) == [str(target)]
+    assert not (tmp_path / "pwned").exists() and not (Path.cwd() / "pwned").exists()
+    expanded = tmp_path / "100%PATH%.md"
+    expanded.write_text("x\n")
+    with pytest.raises(server.ApiError, match="batch file"):
+        server.linked_file_action(expanded, "editor", editor="code")
