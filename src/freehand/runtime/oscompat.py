@@ -334,6 +334,16 @@ def replace(src: Union[str, Path], dst: Union[str, Path]) -> None:
     os.replace(src, dst)
 
 
+def move_dir(src: Union[str, Path], dst: Union[str, Path]) -> None:
+    """Move a folder to *dst*, which does not exist, on the same drive. shutil.move on POSIX. On Windows a folder
+    with a file open in it cannot be renamed, and shutil.move would then copy it and delete what it could, leaving
+    it in both places: there it is renamed or not moved at all (PermissionError), retried for a moment first."""
+    if not WINDOWS:
+        shutil.move(str(src), str(dst))
+        return
+    replace(src, dst)
+
+
 def abort_socket(sock: Any) -> None:
     """Wake a thread blocked reading *sock*. shutdown() does it on POSIX. On Windows it does not wake a recv() in
     progress, and close() is put off while http.client's file object still refers to the socket, so there the

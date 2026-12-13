@@ -401,7 +401,7 @@ def test_trash_keeps_the_session_lock_until_the_folder_has_moved(has_lock_file, 
     if has_lock_file:
         lock.touch()
     held = []
-    real_move = shutil.move
+    real_move = oscompat.move_dir
 
     def move(src, dst):
         with open(lock, "a+") as f:                               # what a turn starting in another Freehand does
@@ -413,9 +413,54 @@ def test_trash_keeps_the_session_lock_until_the_folder_has_moved(has_lock_file, 
                 held.append(True)
         return real_move(src, dst)
 
-    monkeypatch.setattr(shutil, "move", move)
+    monkeypatch.setattr(oscompat, "move_dir", move)
     assert session.trash(folder).is_dir()
     assert held == [True]
+    # Windows keeps the lock under the home, where it would outlive the session; POSIX has it in the moved folder
+    assert lock.exists() == (os.name != "nt")
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows refuses to rename a folder with a file open in it")
+@pytest.mark.parametrize("web", [False, True], ids=["cli", "web"])
+def test_a_session_with_a_file_open_in_it_is_not_trashed_and_stays_whole(web, tmp_path, isolated_home):
+    if web:
+        hub = server.Hub(tmp_path)
+        folder = hub.create(None).dir
+    else:
+        folder = session.create(None, interactive=True)
+    (folder / ".state").mkdir(exist_ok=True)
+    (folder / ".state" / "acp-mcp.json").write_text("{}")
+    before = sorted(p.relative_to(folder) for p in folder.rglob("*"))
+    with open(folder / ".state" / "acp.lock", "a"):              # what a connected ACP client holds open
+        before = sorted({*before, Path(".state", "acp.lock")})
+        if web:
+            with pytest.raises(server.ApiError, match="open in another program"):
+                hub.remove(folder.name)
+            assert folder.name in hub.controllers                # still listed and usable
+        else:
+            with pytest.raises(RuntimeError, match="open in another program"):
+                session.trash(folder)
+    assert sorted(p.relative_to(folder) for p in folder.rglob("*")) == before
+    assert not (isolated_home / "trash" / folder.name).exists()
+    assert (session.trash(folder) / ".state" / "acp-mcp.json").is_file()   # once it is closed
+
+
+@pytest.mark.skipif(os.name != "nt", reason="lock files under the home are Windows'")
+def test_gc_clears_old_lock_files_that_no_process_has_open(tmp_path, isolated_home, capsys):
+    from freehand.runtime import oscompat
+    locks = isolated_home / "locks"
+    locks.mkdir(parents=True)
+    old, held, new = (locks / f"session-{name}.lock" for name in ("old", "held", "new"))
+    for path in (old, held, new):
+        path.touch()
+    old_ts = time.time() - 45 * 86400
+    os.utime(old, (old_ts, old_ts))
+    os.utime(held, (old_ts, old_ts))
+    with open(held, "a+") as f:
+        oscompat.lock(f, blocking=False)
+        assert cli.main(["gc"]) == 0
+    assert not old.exists() and held.exists() and new.exists()
+    assert "locks/session-old.lock" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("kind", ["title", "messages"])

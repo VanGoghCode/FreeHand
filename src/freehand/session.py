@@ -754,18 +754,28 @@ def trash(d: Path) -> Path:
         except BlockingIOError:
             raise RuntimeError("the model is working in that session in another Freehand; stop it there "
                                "first") from None
-        return _move_to_trash(d)
+        target = _move_to_trash(d)
+    if lock_path.parent != d / ".state":
+        with contextlib.suppress(OSError):            # under the home (Windows): it would outlive the session
+            lock_path.unlink()
+    return target
 
 
 def _move_to_trash(d: Path) -> Path:
-    import shutil
+    """Move a session folder into the trash. RuntimeError when Windows refuses because a file in it is open."""
     target = auth.home() / "trash" / d.name
     target.parent.mkdir(parents=True, exist_ok=True)
     if target.exists():
         target = target.with_name(f"{d.name}-{int(time.time())}")
     # Write the timestamp before the session becomes visible to gc.
     (d / TRASHED_AT).touch()
-    shutil.move(str(d), str(target))
+    try:
+        oscompat.move_dir(d, target)
+    except PermissionError:
+        with contextlib.suppress(OSError):
+            (d / TRASHED_AT).unlink()
+        raise RuntimeError("a file in it is open in another program, such as an ACP client connected to it or a "
+                           "command it left running; close that and try again") from None
     return target
 
 

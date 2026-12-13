@@ -1152,6 +1152,18 @@ def cmd_gc(args: argparse.Namespace) -> int:
     # 5. Rotated web.log.*
     for old_log in sorted(home.glob("web.log.*")):
         remove(old_log, old_log.name)
+    # 6. Windows keeps a session's lock file under the home (oscompat.session_lock_path), and a session can go
+    # without Freehand. One no process has open is made again when it is needed; one held open cannot be deleted.
+    if oscompat.WINDOWS and (home / "locks").is_dir():
+        for lock_file in sorted((home / "locks").glob("session-*.lock")):
+            try:
+                if lock_file.stat().st_mtime >= cutoff:
+                    continue
+                if not dry:
+                    lock_file.unlink()
+            except OSError:
+                continue
+            actions.append(f"  {'would remove' if dry else 'removed'} locks/{lock_file.name}")
 
     if actions:
         print("\n".join(actions))
