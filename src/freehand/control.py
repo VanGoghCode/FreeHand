@@ -266,6 +266,8 @@ class Controller:
                 self.transport_notice = None
             self.seq += 1
             event = {**event, "seq": self.seq}
+            if kind == "external":
+                self._supersede_external()
             self.buffer.append(event)
             listeners = list(self.listeners)
         for listener in listeners:
@@ -273,6 +275,15 @@ class Controller:
                 listener(event)
             except Exception:  # noqa: BLE001  (an interface that went away must not stop the turn)
                 pass
+
+    def _supersede_external(self) -> None:
+        """Before another external event goes into the replay buffer: the ones already there give up their history.
+        Each carries the whole conversation, for the page to redraw from, and the watcher sends one on every tick of
+        another process's turn; kept, they held a copy of the conversation per tick, up to the buffer's 500 events.
+        Replayed, an older one still says the rest (its state, `done`), and the newer one after it redraws."""
+        for i, ev in enumerate(self.buffer):
+            if ev.get("type") == "external" and "history" in ev:
+                self.buffer[i] = {k: v for k, v in ev.items() if k != "history"}
 
     def replay_after(self, last_seq: int) -> list[dict[str, Any]] | None:
         """Events emitted after *last_seq* when still in the ring buffer, or None if the gap is too old."""

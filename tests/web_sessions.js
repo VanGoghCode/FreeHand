@@ -326,6 +326,19 @@ const cases = {
     assert.equal(b.view.state.busy, false);
     assert.equal(b.view.state.stopping, false);
   },
+  async external_superseded() {
+    // The server keeps the conversation of the newest "external" event only; an older one, replayed after a
+    // reconnect, comes without it and must leave the page as it is, for the newer one to redraw.
+    const b = browser(true);
+    const stream = await b.open("A");
+    const elsewhere = { id: "A", cwd: "/work", busy: false, elsewhere: true };
+    stream.emit({ type: "external", state: elsewhere, done: false, seq: 20 });
+    assert.equal(b.view.state.elsewhere, true);
+    assert.equal(b.users().length, 0);
+    stream.emit({ type: "external", state: elsewhere, history: [{ type: "user", text: "From the terminal.", n: 0 }],
+                  done: false, seq: 21 });
+    assert.equal(b.users().length, 1, "the newest external event redraws the conversation");
+  },
 };
 
 cases[process.argv[2]]().then(() => console.log("ok"))

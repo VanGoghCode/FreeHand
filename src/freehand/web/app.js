@@ -1846,7 +1846,8 @@ function showEvent(ev) {
     case "external": {                                // another Freehand process works on this session
       if (view.replaying) break;
       const top = log.scrollTop, stick = nearBottom();
-      drawHistory(ev.history, atWork(ev.state));
+      // replayed after a reconnect, an older one comes without its history: a newer one, after it, redraws
+      if (ev.history) drawHistory(ev.history, atWork(ev.state));
       setState(ev.state);
       if (!stick) { view.stuck = false; log.scrollTop = top; syncLatest(); }   // where the person was reading
       // "send it once that turn is done": it is done, and the note would stay to say otherwise

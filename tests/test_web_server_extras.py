@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from fakes import FakeResponses, say, send_sse, stream_events
 from repl_driver import wait_until
 from test_server import Client
-from freehand import server, session
+from freehand import control, server, session
 from freehand.runtime.agent import Agent
 
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5E"
@@ -59,6 +59,26 @@ def test_a_turn_another_process_runs_is_followed_and_a_message_sent_meanwhile_is
     sent = json.dumps(srv.requests[2]["input"])
     assert "asked in the terminal" in sent and "from the terminal" in sent and "me too" not in sent
     assert sent.count("<context>") == 1                       # the session's context went in once
+
+
+def test_the_replay_buffer_keeps_the_history_of_the_newest_external_event_only(tmp_path, isolated_home):
+    """The watcher sends the whole conversation on every tick of another process's turn; the replay buffer keeping
+    each copy grew by a conversation every half second (110 MiB in 10 s for a long session)."""
+    c = control.Controller(session.create(tmp_path, interactive=True), tmp_path)
+    try:
+        history = [{"type": "assistant", "text": "x" * 1000}] * 50
+        for n in range(20):
+            c.emit({"type": "external", "state": {"n": n}, "history": history, "done": n == 7})
+            c.emit({"type": "flags", "state": {"n": n}})
+        kept = [e for e in c.buffer if e["type"] == "external"]
+        assert len(kept) == 20 and [e["state"]["n"] for e in kept] == list(range(20))
+        assert ["history" in e for e in kept] == [False] * 19 + [True]
+        assert [e["done"] for e in kept] == [n == 7 for n in range(20)]        # what else they say stays
+        replayed = c.replay_after(kept[3]["seq"])
+        assert replayed[-2]["type"] == "external" and replayed[-2]["history"] == history   # the newest redraws
+        assert sum(len(json.dumps(e)) for e in c.buffer) < 2 * len(json.dumps(history))
+    finally:
+        c.closed = True
 
 
 class Stalls:
