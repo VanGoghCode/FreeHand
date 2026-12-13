@@ -353,6 +353,7 @@ class Responses:
         url = str(cfg["api_base"]).rstrip("/") + "/responses"
         data = agent.sending(body, "input")
         if self.steerable(agent):
+            data = None             # the WebSocket writes its own request; _post makes the body again on a fallback
             ws = _wsclient()
             try:
                 return self.send_ws(agent, url, headers, body)

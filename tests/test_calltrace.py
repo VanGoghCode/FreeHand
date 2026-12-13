@@ -222,3 +222,37 @@ def test_a_request_body_is_not_held_twice_while_it_is_made(tmp_path):
         tracemalloc.stop()
     assert b"".join(blocks) == json.dumps(body).encode() and size > 10_000_000
     assert peak < size * 1.3                                   # the text and its bytes at once: twice its size
+
+
+def test_a_call_over_the_websocket_does_not_keep_the_http_body(tmp_path, monkeypatch):
+    import gc
+    import weakref
+    from fake_ws import FakeResponsesWS
+
+    class Blocks(list):
+        pass
+    refs, alive = [], []
+    srv = FakeResponsesWS([[say("Over the socket.")]])
+    try:
+        h = make_session(tmp_path, srv.url, mid_turn_steering=True)
+        mod = load_runtime(h)
+        agent = mod.Agent(h)
+        agent.start()
+        agent.steerable = True
+        real_sending, real_ws = agent.sending, mod._providers.Responses.send_ws
+
+        def sending(*args, **kwargs):
+            blocks = Blocks(real_sending(*args, **kwargs))
+            refs.append(weakref.ref(blocks))
+            return blocks
+
+        def send_ws(self, *args, **kwargs):
+            gc.collect()
+            alive.append(refs[-1]() is not None)
+            return real_ws(self, *args, **kwargs)
+        agent.sending = sending
+        monkeypatch.setattr(mod._providers.Responses, "send_ws", send_ws)
+        assert agent.submit("hi") == ("replied", "Over the socket.")
+    finally:
+        srv.close()
+    assert alive == [False] and len(srv.creates) == 1
