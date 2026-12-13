@@ -85,3 +85,110 @@ def test_ctrl_c_reaches_the_shell_of_a_process_that_ignores_it(tmp_path, shell):
         assert "never-Windows_NT" not in wait_for(term, "after-Windows_NT")["output"]
     finally:
         term.close()
+
+
+def drained(console):
+    """A reader for *console*'s output: ClosePseudoConsole waits until the last of it is taken."""
+    import threading
+    reader = threading.Thread(target=lambda: [None for _ in iter(console.read, b"")], daemon=True)
+    reader.start()
+    return reader
+
+
+def test_an_environment_with_a_character_beyond_the_bmp_starts_a_terminal(tmp_path, shell, monkeypatch):
+    from freehand.terminals import Terminal
+    monkeypatch.setenv("FREEHAND_TEST_ICON", "\U0001F680 ok")             # two UTF-16 units: the block is longer
+    term = Terminal(tmp_path, "owner")
+    try:
+        term.write("echo started-%FREEHAND_TEST_ICON:~-2%\r")
+        wait_for(term, "started-ok")
+    finally:
+        term.close()
+
+
+def test_the_terminal_shell_setting_may_carry_arguments(tmp_path, monkeypatch):
+    from freehand import conpty
+    from freehand.terminals import Terminal
+    spaced = tmp_path / "Program Files" / "shell.exe"
+    spaced.parent.mkdir()
+    spaced.write_bytes(b"")
+    monkeypatch.setenv("FREEHAND_TERMINAL_SHELL", str(spaced))                    # a path with spaces, unquoted
+    assert conpty.default_shell() == [str(spaced)]
+    comspec = os.environ.get("COMSPEC") or "cmd.exe"
+    monkeypatch.setenv("FREEHAND_TERMINAL_SHELL", f'"{comspec}" /k echo shell-with-arguments')
+    term = Terminal(tmp_path, "owner")
+    try:
+        wait_for(term, "shell-with-arguments")
+    finally:
+        term.close()
+
+
+def test_a_shell_that_cannot_start_leaves_no_handle_open(tmp_path):
+    import ctypes
+    from ctypes import wintypes
+    from freehand import conpty
+
+    def handles():
+        n = wintypes.DWORD()
+        ctypes.windll.kernel32.GetProcessHandleCount(ctypes.c_void_p(-1), ctypes.byref(n))
+        return n.value
+
+    def fail(times):
+        for _ in range(times):
+            with pytest.raises(OSError):
+                conpty.PseudoConsole([str(tmp_path / "no-such-shell.exe")], str(tmp_path), dict(os.environ), 24, 80)
+
+    fail(3)                                                                         # what loading takes once
+    before = handles()
+    fail(30)
+    assert handles() - before < 10
+
+
+def test_the_shell_does_not_run_before_it_is_in_the_terminals_job(tmp_path, monkeypatch):
+    import sys
+    from freehand import conpty
+    marker, seen = tmp_path / "ran", []
+    real = conpty._AssignProcessToJobObject
+
+    def assign(job, process):
+        time.sleep(1)
+        seen.append(marker.exists())
+        return real(job, process)
+
+    monkeypatch.setattr(conpty, "_AssignProcessToJobObject", assign)
+    console = conpty.PseudoConsole([sys.executable, "-c", f"open({str(marker)!r}, 'w').close()"], str(tmp_path),
+                                   dict(os.environ), 24, 80)
+    reader = drained(console)
+    try:
+        assert console.process.wait(30) == 0 and marker.exists()
+        assert seen == [False]
+    finally:
+        console.close()
+        reader.join(10)
+        console.release()
+
+
+def test_the_process_handle_stays_open_until_a_wait_on_it_returns(tmp_path, monkeypatch):
+    import threading
+    from freehand import conpty
+    closed = []
+    real = conpty._CloseHandle
+    monkeypatch.setattr(conpty, "_CloseHandle", lambda h: closed.append(getattr(h, "value", h) or 0) or real(h))
+    comspec = os.environ.get("COMSPEC") or "cmd.exe"
+    console = conpty.PseudoConsole([comspec, "/c", "ping -n 30 127.0.0.1 >NUL"], str(tmp_path), dict(os.environ),
+                                   24, 80)
+    reader = drained(console)
+    proc = console.process
+    handle = int(proc._handle)
+    waiter = threading.Thread(target=proc.wait, daemon=True)
+    waiter.start()
+    time.sleep(0.3)
+    try:
+        proc.close()                                  # what release() does while _close_when_done waits
+        assert handle not in closed
+        proc.kill()                                   # the job and the process are still there to end
+        waiter.join(10)
+        assert not waiter.is_alive() and handle in closed and proc.poll() == 1
+    finally:
+        console.close()
+        reader.join(10)

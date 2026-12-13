@@ -10,12 +10,14 @@ import threading
 from ctypes import wintypes
 from typing import Any, Callable
 
+from freehand.runtime import oscompat
 
 _k32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
 HPCON = wintypes.HANDLE
 EXTENDED_STARTUPINFO_PRESENT = 0x00080000
 CREATE_UNICODE_ENVIRONMENT = 0x00000400
+CREATE_SUSPENDED = 0x00000004
 PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE = 0x00020016
 STARTF_USESTDHANDLES = 0x00000100
 STILL_ACTIVE = 259
@@ -78,6 +80,7 @@ _TerminateProcess = _sig("TerminateProcess", wintypes.BOOL, wintypes.HANDLE, win
 _CreateJobObjectW = _sig("CreateJobObjectW", wintypes.HANDLE, wintypes.LPVOID, wintypes.LPCWSTR)
 _AssignProcessToJobObject = _sig("AssignProcessToJobObject", wintypes.BOOL, wintypes.HANDLE, wintypes.HANDLE)
 _TerminateJobObject = _sig("TerminateJobObject", wintypes.BOOL, wintypes.HANDLE, wintypes.UINT)
+_ResumeThread = _sig("ResumeThread", wintypes.DWORD, wintypes.HANDLE)
 
 
 def _check(ok: Any) -> None:
@@ -86,11 +89,12 @@ def _check(ok: Any) -> None:
 
 
 def default_shell() -> list[str]:
-    """$FREEHAND_TERMINAL_SHELL, else PowerShell 7, else Windows PowerShell, else cmd.exe: the shells a person on
-    Windows types into, whatever the model's commands run in."""
+    """$FREEHAND_TERMINAL_SHELL (a program's path, or a command line: "C:\\Program Files\\Git\\bin\\bash.exe" -l), else
+    PowerShell 7, else Windows PowerShell, else cmd.exe: the shells a person on Windows types into, whatever the
+    model's commands run in."""
     named = os.environ.get("FREEHAND_TERMINAL_SHELL")
-    if named:
-        return [named]
+    if named and named.strip():
+        return oscompat.split_command(named)
     for name in ("pwsh.exe", "powershell.exe"):
         found = shutil.which(name)
         if found:
@@ -101,7 +105,8 @@ def default_shell() -> list[str]:
 def _environment_block(env: dict[str, str]) -> ctypes.Array:
     # Sorted, case-insensitively, as CreateProcess expects of a Unicode environment block.
     text = "".join(f"{k}={v}\0" for k, v in sorted(env.items(), key=lambda kv: kv[0].upper())) + "\0"
-    return ctypes.create_unicode_buffer(text, len(text))
+    # Sized in UTF-16 units: a character beyond the BMP (an emoji in a prompt variable) takes two.
+    return ctypes.create_unicode_buffer(text, len(text.encode("utf-16-le")) // 2)
 
 
 class Process:
@@ -111,6 +116,10 @@ class Process:
         self._handle, self.pid, self._job = handle, pid, job
         self.returncode: int | None = None
         self._lock = threading.Lock()
+        # Threads in wait() on the handle: close() leaves it to the last of them, since a handle closed during a
+        # wait, and then reused, would have that wait on something else.
+        self._waiting = 0
+        self._closing = False
 
     def poll(self) -> int | None:
         with self._lock:
@@ -125,8 +134,19 @@ class Process:
 
     def wait(self, timeout: float | None = None) -> int:
         ms = INFINITE if timeout is None else max(0, int(timeout * 1000))
-        if self.poll() is None and _WaitForSingleObject(self._handle, ms) == WAIT_TIMEOUT:
-            raise subprocess.TimeoutExpired("terminal", timeout or 0)
+        if self.poll() is None:
+            with self._lock:
+                handle = self._handle
+                self._waiting += 1
+            try:
+                if handle and _WaitForSingleObject(handle, ms) == WAIT_TIMEOUT:
+                    raise subprocess.TimeoutExpired("terminal", timeout or 0)
+            finally:
+                with self._lock:
+                    self._waiting -= 1
+                    last = self._closing and not self._waiting
+                if last:
+                    self._close_handles()
         code = self.poll()
         return 0 if code is None else code
 
@@ -138,6 +158,17 @@ class Process:
 
     def close(self) -> None:
         with self._lock:
+            self._closing = True
+            if self._waiting:
+                return
+        self._close_handles()
+
+    def _close_handles(self) -> None:
+        with self._lock:
+            if self.returncode is None and self._handle:      # poll() reads the code from the handle
+                code = wintypes.DWORD()
+                if _GetExitCodeProcess(self._handle, ctypes.byref(code)) and code.value != STILL_ACTIVE:
+                    self.returncode = code.value
             for h in (self._handle, self._job):
                 if h:
                     _CloseHandle(h)
@@ -168,6 +199,7 @@ class PseudoConsole:
             self.process = self._spawn(argv, cwd, env)
         except BaseException:
             self.close()
+            _CloseHandle(self._out)                   # release() would, but there is no process to release
             raise
 
     def _spawn(self, argv: list[str], cwd: str, env: dict[str, str]) -> Process:
@@ -191,16 +223,25 @@ class PseudoConsole:
             # the shell would then never see the Ctrl-C typed in it. This process has no console of its own to
             # take a Ctrl-C from, or it is a terminal's, where Ctrl-C is meant to stop it.
             _k32.SetConsoleCtrlHandler(None, False)
+            # Suspended until it is in the job, so that nothing it starts at once is outside it.
             _check(_CreateProcessW(None, cmdline, None, None, False,
-                                   EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT, block, cwd,
-                                   ctypes.byref(si), ctypes.byref(pi)))
+                                   EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED,
+                                   block, cwd, ctypes.byref(si), ctypes.byref(pi)))
         finally:
             _DeleteProcThreadAttributeList(attrs)
-        _CloseHandle(pi.hThread)
         job = _CreateJobObjectW(None, None)
         if job and not _AssignProcessToJobObject(job, pi.hProcess):
             _CloseHandle(job)
             job = None
+        resumed = _ResumeThread(pi.hThread) != 0xFFFFFFFF
+        error = ctypes.get_last_error()
+        _CloseHandle(pi.hThread)
+        if not resumed:
+            _TerminateProcess(pi.hProcess, 1)
+            for h in (pi.hProcess, job):
+                if h:
+                    _CloseHandle(h)
+            raise ctypes.WinError(error)
         return Process(pi.hProcess, pi.dwProcessId, job)
 
     def read(self, size: int = 16384) -> bytes:
