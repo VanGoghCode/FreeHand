@@ -518,6 +518,21 @@ def test_a_sender_waiting_for_room_is_released_when_the_client_stops_reading(mon
         sys.stdout.close()
 
 
+def test_the_write_watchdog_cancels_a_stalled_write_and_never_the_next_one():
+    from freehand import acp
+    cancels = []
+    dog = acp._Watchdog(.1, lambda: cancels.append("stalled"))
+    with dog.watch():
+        time.sleep(.5)                                 # a client that has stopped reading
+    assert cancels == ["stalled"]
+    dog = acp._Watchdog(60, lambda: cancels.append("next"))
+    with dog.watch():
+        first = dog.current
+    with dog.watch():                                  # the next write, while the first one's timer fires late
+        dog.fire(first)
+    assert cancels == ["stalled"]
+
+
 @pytest.mark.parametrize("event", ["retry", "transport_fallback"])
 def test_retry_notice_separates_repeated_partial_text_without_echoing_errors(tmp_path, event):
     from types import SimpleNamespace

@@ -431,6 +431,7 @@ class Stdio:
         k32.CancelSynchronousIo.argtypes = (ctypes.c_void_p,)
         k32.CloseHandle.argtypes = (ctypes.c_void_p,)
         me = k32.OpenThread(0x0001, False, k32.GetCurrentThreadId())      # THREAD_TERMINATE, which cancelling needs
+        watchdog = _Watchdog(self.STALL_S, lambda: k32.CancelSynchronousIo(me))
         try:
             while not self.stopped.is_set():
                 try:
@@ -440,19 +441,44 @@ class Stdio:
                         return
                     continue
                 while data and not self.stopped.is_set():
-                    stalled = threading.Timer(self.STALL_S, k32.CancelSynchronousIo, (me,))
-                    stalled.daemon = True
-                    stalled.start()
-                    try:
+                    with watchdog.watch():
                         data = data[os.write(fd, data):]
-                    finally:
-                        stalled.cancel()
         except OSError:
             pass
         finally:
             self.stopped.set()
             if me:
                 k32.CloseHandle(me)
+
+
+class _Watchdog:
+    """Calls *cancel* when one write has taken *seconds*, and never once it has returned: a Timer's cancel() does
+    not stop a callback already under way, which would then cancel the next write, of a client still reading."""
+
+    def __init__(self, seconds: float, cancel: Callable[[], Any]) -> None:
+        self.seconds, self.cancel = seconds, cancel
+        self.lock = threading.Lock()
+        self.current: object | None = None
+
+    @contextlib.contextmanager
+    def watch(self) -> Any:
+        token = object()
+        with self.lock:
+            self.current = token
+        timer = threading.Timer(self.seconds, self.fire, (token,))
+        timer.daemon = True
+        timer.start()
+        try:
+            yield
+        finally:
+            timer.cancel()
+            with self.lock:                       # waits for a callback under way: it ends with no write to cancel
+                self.current = None
+
+    def fire(self, token: object) -> None:
+        with self.lock:
+            if self.current is token:
+                self.cancel()
 
 
 def _reader(fd: int) -> Callable[[], bytes | None]:
