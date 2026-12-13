@@ -381,7 +381,7 @@ def write_transcript(path: Path, items: list[Any]) -> tuple[int, str]:
 REQUEST_BLOCK = 1 << 20     # a request body is made and sent in blocks of about this many bytes
 
 
-def request_parts(body: dict[str, Any], key: str, batch: int = 64) -> Iterator[str]:
+def request_parts(body: dict[str, Any], key: str, batch: int = 16) -> Iterator[str]:
     """json.dumps(body) in pieces, the list under *key* *batch* items at a time."""
     items = body.get(key)
     if not isinstance(items, list):
@@ -392,7 +392,9 @@ def request_parts(body: dict[str, Any], key: str, batch: int = 64) -> Iterator[s
         if k == key:
             yield sep + json.dumps(k) + ": ["
             for i in range(0, len(items), batch):
-                yield (", " if i else "") + json.dumps(items[i:i + batch])[1:-1]
+                if i:
+                    yield ", "
+                yield json.dumps(items[i:i + batch])[1:-1]
             yield "]"
         else:
             yield sep + json.dumps({k: v})[1:-1]

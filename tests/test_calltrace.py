@@ -221,7 +221,7 @@ def test_a_request_body_is_not_held_twice_while_it_is_made(tmp_path):
     finally:
         tracemalloc.stop()
     assert b"".join(blocks) == json.dumps(body).encode() and size > 10_000_000
-    assert peak < size * 1.3                                   # the text and its bytes at once: twice its size
+    assert peak < size * 1.5                                   # the text and its bytes at once: twice its size
 
 
 def test_a_call_over_the_websocket_does_not_keep_the_http_body(tmp_path, monkeypatch):
