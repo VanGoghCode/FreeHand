@@ -16,6 +16,7 @@ function Invoke-Checks {
     Write-Host ""
     Write-Host "Checking that Windows still works..." -ForegroundColor Cyan
     uv sync --extra dev                                    # upstream may have added a dependency
+    if ($LASTEXITCODE -ne 0) { throw "uv sync failed: the checks would run on the old dependencies." }
     $env:PYTHONUTF8 = "1"
     # test_portability names any new upstream code that calls what POSIX alone has (fcntl, killpg, bash -lc, ...)
     uv run pytest -q tests/test_portability.py tests/test_oscompat.py tests/test_conpty.py tests/test_runtime.py `
@@ -32,7 +33,7 @@ function Invoke-Checks {
 if (git status --porcelain) { throw "Commit or stash your changes first: the merge needs a clean working tree." }
 Invoke-Git switch main
 if ($Check) { Invoke-Checks; exit 0 }
-if (-not (git remote | Select-String -SimpleMatch -Pattern $Upstream -Quiet)) {
+if (-not (@(git remote) -contains $Upstream)) {           # the name itself: "upstream-old" is not it
     Invoke-Git remote add $Upstream https://github.com/microsoft/FreeHand.git
 }
 # A conflict resolved once is resolved the same way at the next sync

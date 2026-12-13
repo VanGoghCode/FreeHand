@@ -5,6 +5,7 @@ import json
 import os
 import runpy
 import shlex
+import shutil
 import sys
 from pathlib import Path
 
@@ -189,3 +190,57 @@ def test_install_sh_builds_from_the_github_source_unless_told_otherwise(tmp_path
     log.unlink()
     run(FREEHAND_INSTALL_SPEC=str(tmp_path / "checkout"))
     assert f"tool install --upgrade --python 3.12 {tmp_path / 'checkout'}" in log.read_text()
+
+
+SYNC = Path(__file__).resolve().parents[1] / "scripts" / "sync-upstream.ps1"
+PWSH = pytest.mark.skipif(shutil.which("pwsh") is None, reason="PowerShell 7 runs the fork's sync script")
+
+
+def fork_checkout(tmp_path):
+    """A fork's main, cloned from a local repository that stands in for github.com/microsoft/FreeHand."""
+    import subprocess
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "init.defaultBranch=main"]
+    upstream, fork = tmp_path / "upstream", tmp_path / "fork"
+    subprocess.run([*git, "init", "-q", str(upstream)], check=True)
+    (upstream / "README.md").write_text("x\n")
+    subprocess.run([*git, "-C", str(upstream), "add", "."], check=True)
+    subprocess.run([*git, "-C", str(upstream), "commit", "-qm", "first"], check=True)
+    subprocess.run([*git, "clone", "-q", str(upstream), str(fork)], check=True)
+    subprocess.run(["git", "-C", str(fork), "config", f"url.{upstream.as_posix()}.insteadOf",
+                    "https://github.com/microsoft/FreeHand.git"], check=True)
+    return fork
+
+
+def run_sync(fork, *args, path=None):
+    import subprocess
+    env = {**os.environ, **({"PATH": path} if path else {})}
+    return subprocess.run(["pwsh", "-NoProfile", "-File", str(SYNC), *args], cwd=fork, capture_output=True,
+                          text=True, env=env, timeout=120)
+
+
+@PWSH
+def test_sync_upstream_adds_the_upstream_remote_when_only_a_similar_name_exists(tmp_path):
+    import subprocess
+    fork = fork_checkout(tmp_path)
+    subprocess.run(["git", "-C", str(fork), "remote", "rename", "origin", "upstream-old"], check=True)
+    done = run_sync(fork)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "Already up to date with upstream/main" in done.stdout
+    remotes = subprocess.run(["git", "-C", str(fork), "remote"], capture_output=True, text=True).stdout.split()
+    assert sorted(remotes) == ["upstream", "upstream-old"]
+
+
+@PWSH
+def test_sync_upstream_stops_when_uv_sync_fails(tmp_path):
+    fork = fork_checkout(tmp_path)
+    fake = tmp_path / "fake-bin"
+    fake.mkdir()
+    log = tmp_path / "uv-args"
+    if os.name == "nt":
+        (fake / "uv.cmd").write_text(f'@echo off\r\necho %* >> "{log}"\r\nif "%1"=="sync" exit /b 1\r\n')
+    else:
+        (fake / "uv").write_text(f'#!/bin/sh\necho "$@" >> "{log}"\n[ "$1" = sync ] && exit 1\nexit 0\n')
+        (fake / "uv").chmod(0o755)
+    done = run_sync(fork, "-Check", path=f"{fake}{os.pathsep}{os.environ['PATH']}")
+    assert done.returncode != 0 and "uv sync failed" in done.stdout + done.stderr
+    assert [line.split()[0] for line in log.read_text().splitlines()] == ["sync"]     # no tests on old dependencies
