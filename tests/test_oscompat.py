@@ -170,6 +170,34 @@ def test_a_windows_editor_command_keeps_its_backslashes(tmp_path):
     assert oscompat.program(["no-such-program-anywhere"]) == ["no-such-program-anywhere"]
 
 
+MSYS2_BASH = r"C:\msys64\usr\bin\bash.exe"
+
+
+def test_the_login_shell_is_told_to_stay_in_the_folder_it_starts_in(monkeypatch):
+    env = oscompat.shell_env({"PATH": "/bin"})
+    assert env == ({"PATH": "/bin", "CHERE_INVOKING": "1"} if os.name == "nt" else {"PATH": "/bin"})
+    assert oscompat.shell_env() is None if os.name != "nt" else oscompat.shell_env()["CHERE_INVOKING"] == "1"
+
+
+@pytest.mark.skipif(not os.path.isfile(MSYS2_BASH), reason="MSYS2's bash")
+def test_msys2_runs_a_command_in_its_folder_not_the_home_folder(tmp_path, monkeypatch):
+    # MSYS2's /etc/profile changes to $HOME in a shell started from Windows unless CHERE_INVOKING is set
+    from freehand import inputs
+    monkeypatch.setenv("FREEHAND_BASH", MSYS2_BASH)
+    monkeypatch.delenv("SHLVL", raising=False)
+    monkeypatch.setattr(oscompat, "_bash", [])
+    code, out = inputs.run_shell("pwd -W", tmp_path)
+    assert code == 0 and Path(out.strip().splitlines()[-1]) == tmp_path
+    # the model's commands too, under a policy that passes on only what it names
+    from fakes import make_session
+    from freehand.runtime import agent as runtime
+    h = make_session(tmp_path, "http://127.0.0.1:1", shell_environment_policy={"inherit": "core"})
+    agent = runtime.Agent(h)
+    agent.start()
+    shown = agent.tool_bash({"command": "pwd -W"}, 1)
+    assert Path(shown.splitlines()[0]) == tmp_path / "work", shown
+
+
 @pytest.mark.parametrize("name", ["a&mkdir pwned&b.md", "x|y^z<w>.md", "with space & more.md", "(paren)!.md",
                                   "trailing\\", "C:\\"])
 def test_a_batch_file_gets_each_word_as_it_was_and_cmd_runs_nothing_else(name, batch_editor, tmp_path):

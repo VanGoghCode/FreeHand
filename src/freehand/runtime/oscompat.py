@@ -111,6 +111,15 @@ def shell_argv(command: str, login: bool = True) -> Iterator[list[str]]:
             os.unlink(path)
 
 
+def shell_env(env: Union[dict, None] = None) -> Union[dict, None]:
+    """The environment for shell_argv's bash (*env*, else this process's). On Windows with CHERE_INVOKING set: without
+    it MSYS2's login profile changes to the home folder (Git for Windows' does not), so a command would not run in
+    the folder it was started in. The profile unsets it again."""
+    if not WINDOWS:
+        return env
+    return {**(os.environ if env is None else env), "CHERE_INVOKING": "1"}
+
+
 # ---- process groups ------------------------------------------------------------------------------------------------ #
 def group_kwargs(console: bool = False) -> dict[str, Any]:
     """Popen arguments that start a process in a group of its own, out of reach of the terminal's Ctrl-C. On Windows

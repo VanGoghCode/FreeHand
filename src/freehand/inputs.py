@@ -274,7 +274,7 @@ def run_shell(command: str, cwd: Path, max_chars: int = 40000,
     stopping it stops what it started too. *output* gets the output as it comes, for the screen to show it live."""
     with oscompat.shell_argv(command) as argv:
         proc = oscompat.popen(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                              stdin=subprocess.DEVNULL)
+                              stdin=subprocess.DEVNULL, env=oscompat.shell_env())
         if started:
             started(proc)
         chunks = output if output is not None else []
