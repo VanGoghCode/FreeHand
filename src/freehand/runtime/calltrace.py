@@ -136,10 +136,10 @@ class Trace:
         return hs
 
     def request(self, body: dict[str, Any], key: str, turn: int, cache_points: list[int] | None = None,
-                raw: bytes | None = None) -> int:
+                raw: bytes | list[bytes] | None = None) -> int:
         """Record a request about to be sent (its items unmarked, *cache_points* beside them); returns its number for
-        response(). *raw*, when given, is json.dumps(body) as it goes out (without cache points), made once for the
-        trace and the request both."""
+        response(). *raw*, when given, is json.dumps(body) as it goes out (without cache points), whole or in
+        blocks, made once for the trace and the request both."""
         hs = self.items(body.get(key) or [])
         keep = 0
         while keep < min(len(hs), len(self.last)) and hs[keep] == self.last[keep]:
@@ -147,10 +147,14 @@ class Trace:
         if raw is None or cache_points:
             sent = {**body, key: mark_cache_points(body.get(key) or [], cache_points)} if cache_points else body
             raw = json.dumps(sent).encode("utf-8")
+        digest, size = hashlib.sha256(), 0
+        for block in [raw] if isinstance(raw, bytes) else raw:
+            digest.update(block)
+            size += len(block)
         self.n += 1
         self._write({"n": self.n, "kind": "request", "ts": round(time.time(), 3), "turn": turn,
                      "frame": self.put({k: HOLE if k == key else v for k, v in body.items()}), "key": key,
-                     "keep": keep, "add": hs[keep:], "items": len(hs), "sha": _sha(raw), "bytes": len(raw),
+                     "keep": keep, "add": hs[keep:], "items": len(hs), "sha": digest.hexdigest(), "bytes": size,
                      **({"cache_points": list(cache_points)} if cache_points else {})})
         self.last = hs
         return self.n

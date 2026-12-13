@@ -378,6 +378,45 @@ def write_transcript(path: Path, items: list[Any]) -> tuple[int, str]:
     return size, h.hexdigest()
 
 
+REQUEST_BLOCK = 1 << 20     # a request body is made and sent in blocks of about this many bytes
+
+
+def request_parts(body: dict[str, Any], key: str, batch: int = 64) -> Iterator[str]:
+    """json.dumps(body) in pieces, the list under *key* *batch* items at a time."""
+    items = body.get(key)
+    if not isinstance(items, list):
+        yield json.dumps(body)
+        return
+    sep = "{"
+    for k, v in body.items():
+        if k == key:
+            yield sep + json.dumps(k) + ": ["
+            for i in range(0, len(items), batch):
+                yield (", " if i else "") + json.dumps(items[i:i + batch])[1:-1]
+            yield "]"
+        else:
+            yield sep + json.dumps({k: v})[1:-1]
+        sep = ", "
+    yield "}"
+
+
+def request_body(body: dict[str, Any], key: str) -> list[bytes]:
+    """json.dumps(body).encode(), in blocks of about REQUEST_BLOCK bytes: made whole, the text and its bytes were both
+    held at once, the largest use of memory of a step once the transcript was saved in pieces."""
+    blocks: list[bytes] = []
+    parts: list[str] = []
+    size = 0
+    for part in request_parts(body, key):
+        parts.append(part)
+        size += len(part)
+        if size >= REQUEST_BLOCK:
+            blocks.append("".join(parts).encode("utf-8"))
+            parts, size = [], 0
+    if parts:
+        blocks.append("".join(parts).encode("utf-8"))
+    return blocks
+
+
 def file_sha(path: Path) -> str:
     """sha(path.read_bytes()), read a block at a time."""
     h = hashlib.sha256()
@@ -1391,12 +1430,12 @@ class Agent:
             retries += 1
         raise self._gave_up(last)
 
-    def sending(self, body: dict[str, Any], key: str, cache_points: list[int] | None = None) -> bytes | None:
+    def sending(self, body: dict[str, Any], key: str, cache_points: list[int] | None = None) -> list[bytes] | None:
         """Called by the provider with the request exactly as it is about to go out; `key` names its item list, and
         `cache_points` the items sent with a prompt-cache breakpoint on their last block (Claude). Returns the body
-        as JSON the way an HTTP request sends it, made once for the trace and the request (None with cache points,
-        which the SDK that sends them writes itself)."""
-        raw = None if cache_points else json.dumps(body).encode("utf-8")
+        as JSON the way an HTTP request sends it, in blocks (request_body), made once for the trace and the request
+        (None with cache points, which the SDK that sends them writes itself)."""
+        raw = None if cache_points else request_body(body, key)
         self._req = self.trace.request(body, key, self.meta["turn"], cache_points, raw=raw)
         return raw
 

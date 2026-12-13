@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import random
 import sys
 from http.server import BaseHTTPRequestHandler
 
@@ -145,3 +146,79 @@ def test_removing_a_session_removes_its_trace(tmp_path):
     calltrace.Trace(calltrace.trace_dir(d)).put({"x": 1})
     assert cli.main(["sessions", "rm", d.name, "-y"]) == 0
     assert not d.exists() and not calltrace.trace_dir(d).exists()
+
+
+def test_a_request_body_made_in_blocks_is_json_dumps_of_it(monkeypatch):
+    from freehand.runtime import agent as agent_mod
+    from test_transcript_io import value
+    rng = random.Random(3)
+    bodies = [({}, "input"), ({"model": "m"}, "input"), ({"input": "text"}, "input"), ({"input": []}, "input"),
+              ({"input": [{"a": 1}], "model": "m"}, "input"),
+              ({"model": "m", "messages": [{"role": "user"}]}, "messages")]
+    for _ in range(200):
+        items = [{"type": "message", "k": value(rng)} for _ in range(rng.randrange(0, 150))]
+        fields = [("model", "m"), ("stream", True), ("tools", value(rng)), ("n", rng.choice([1, 2.5, None]))]
+        rng.shuffle(fields)
+        fields.insert(rng.randrange(len(fields) + 1), ("input", items))
+        bodies.append((dict(fields), "input"))
+    for size in (1, 7, 300, agent_mod.REQUEST_BLOCK):
+        monkeypatch.setattr(agent_mod, "REQUEST_BLOCK", size)
+        for body, key in bodies:
+            blocks = agent_mod.request_body(body, key)
+            assert b"".join(blocks) == json.dumps(body).encode()
+            assert all(blocks) and (size > 1 or not isinstance(body.get(key), list) or len(blocks) > 2)
+    for batch in (1, 2, 3):
+        for body, key in bodies:
+            assert "".join(agent_mod.request_parts(body, key, batch)) == json.dumps(body)
+
+
+def test_a_request_goes_out_in_blocks_with_its_length_and_as_traced(tmp_path):
+    sent: list[tuple[bytes, dict]] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_POST(self):
+            sent.append((self.rfile.read(int(self.headers["Content-Length"])), dict(self.headers)))
+            k = len(sent)
+            out = ([{"type": "function_call", "id": "fc1", "call_id": "c1", "name": "bash",
+                     "arguments": json.dumps({"command": "echo " + "é" * 3000})}] if k == 1 else [say("done")])
+            send_sse(self, stream_events(reply(k, out)))
+
+    server, url = serve(Handler)
+    try:
+        h = make_session(tmp_path, url)
+        mod = load_runtime(h)
+        mod.REQUEST_BLOCK = 500
+        assert mod.Agent(h).run() == 0
+    finally:
+        server.shutdown()
+        server.server_close()
+    r = calltrace.Reader(calltrace.trace_dir(h))
+    assert sorted(r.requests) == [1, 2] and len(sent) == 2
+    for n, (raw, headers) in zip(r.requests, sent):
+        assert r.check(n) and json.dumps(r.body(n)).encode() == raw and len(raw) > 3 * mod.REQUEST_BLOCK
+        assert "Transfer-Encoding" not in headers and r.requests[n]["bytes"] == len(raw)
+
+
+def test_a_request_body_is_not_held_twice_while_it_is_made(tmp_path):
+    import gc
+    import tracemalloc
+    h = make_session(tmp_path, "http://127.0.0.1:9/v1")
+    agent = load_runtime(h).Agent(h)
+    agent.start()
+    agent.items.extend({"type": "function_call_output", "call_id": f"c{i}", "output": "line of output\n" * 2000}
+                       for i in range(400))
+    body = {"model": "fake", "input": agent.items, "stream": True}
+    agent.sending(body, "input")                               # the trace's first request hashes every item
+    size = len(json.dumps(body))
+    gc.collect()
+    tracemalloc.start()
+    try:
+        blocks = agent.sending(body, "input")
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert b"".join(blocks) == json.dumps(body).encode() and size > 10_000_000
+    assert peak < size * 1.3                                   # the text and its bytes at once: twice its size

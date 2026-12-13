@@ -708,10 +708,12 @@ def _hook_httpx_sockets(client: Any, tracker: _SocketTracker) -> None:
 
 
 def _post(agent: Any, url: str, headers: dict[str, str], body: dict[str, Any], read_stream: Any,
-          data: bytes | None = None) -> dict[str, Any]:
-    """POST a JSON body (*data*, when the caller has it as JSON already: what agent.sending() returned); read a
+          data: list[bytes] | None = None) -> dict[str, Any]:
+    """POST a JSON body (*data*, when the caller has it as JSON already: the blocks agent.sending() returned); read a
     stream when one was asked for (the ChatGPT route sends no Content-Type), else JSON."""
-    data = json.dumps(body).encode("utf-8") if data is None else data
+    data = [json.dumps(body).encode("utf-8")] if data is None else data
+    # Blocks go out one after the other; given their length, urllib sends them as one body rather than chunked.
+    headers = {**headers, "Content-Length": str(sum(len(block) for block in data))}
     req = urllib.request.Request(url, data=data, method="POST", headers=headers)
     if not req.has_header("User-agent"):
         req.add_header("User-Agent", agent.user_agent)
