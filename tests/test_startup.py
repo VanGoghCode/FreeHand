@@ -22,3 +22,13 @@ def test_a_module_used_later_is_read_where_it_is(monkeypatch):
     assert control.said_item("openai-responses", "x") == {"said": "x"}
     assert control.ui.efforts_text is ui.efforts_text and server.ui.models_reply is ui.models_reply
     assert control.inputs.run_shell is inputs.run_shell
+
+
+def test_a_name_replaced_through_the_stand_in_is_replaced_in_the_module():
+    import pytest
+    from freehand import control, ui
+    real = ui.said_item
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(control.ui, "said_item", lambda provider, text: {"said": text})
+        assert ui.said_item("p", "x") == control.said_item("p", "x") == {"said": "x"}
+    assert ui.said_item is real and "said_item" not in vars(control.ui)
