@@ -341,6 +341,52 @@ def write_json(path: Path, data: Any) -> bytes:
     return raw
 
 
+def transcript_parts(items: list[Any], batch: int = 16) -> Iterator[str]:
+    """What write_json() writes for {"items": items}, *batch* items at a time: each batch is written as
+    {"items": [...]} is, without what comes before its first item and after its last."""
+    if not items:
+        yield '{\n "items": []\n}\n'
+        return
+    encode = json.JSONEncoder(indent=1, ensure_ascii=False).encode
+    head, tail = len('{\n "items": [\n  '), len('\n ]\n}')
+    for i in range(0, len(items), batch):
+        text = encode({"items": items[i:i + batch]})
+        if i:
+            yield ',\n  '
+        yield text[:-tail] if i == 0 else text[head:-tail]
+    yield '\n ]\n}\n'
+
+
+def write_transcript(path: Path, items: list[Any]) -> tuple[int, str]:
+    """write_json(path, {"items": items}), byte for byte, made and hashed an item at a time: the whole text was held
+    three times over (as text, with its newline, and encoded), which made saving the transcript the largest use of
+    memory of a step. Returns the size and sha256 of what was written."""
+    h, size = hashlib.sha256(), 0
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    try:
+        with open(tmp, "wb") as f:
+            for part in transcript_parts(items):
+                data = part.encode("utf-8")
+                h.update(data)
+                f.write(data)
+                size += len(data)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
+        raise
+    _os.replace(tmp, path)
+    return size, h.hexdigest()
+
+
+def file_sha(path: Path) -> str:
+    """sha(path.read_bytes()), read a block at a time."""
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
 def src_hash(src: Path) -> str:
     h = hashlib.sha256()
     for p in sorted(src.rglob("*")):
@@ -998,9 +1044,7 @@ class Agent:
 
     def save_transcript(self, good: bool = True) -> None:
         self.meta["transcript_edit_pending"] = self.edited_pending
-        raw = write_json(self.h / "transcript.json", {"items": self.items})
-        self.saved_bytes = len(raw)
-        self.transcript_sha = sha(raw)
+        self.saved_bytes, self.transcript_sha = write_transcript(self.h / "transcript.json", self.items)
         self.saved_len = len(self.items)
         self.meta["transcript_sha"] = self.transcript_sha
         # An edited transcript becomes "last good" only once the API has accepted it; a crashed turn never does.
@@ -1012,10 +1056,13 @@ class Agent:
         results, when the edit happened mid-turn through bash) are kept after the edited items."""
         p = self.h / "transcript.json"
         try:
+            # Twice a step: hashed a block at a time, and read whole only when it changed
+            if file_sha(p) == self.transcript_sha:
+                return
             raw = p.read_bytes()
         except FileNotFoundError:
             return
-        if sha(raw) == self.transcript_sha:
+        if sha(raw) == self.transcript_sha:      # changed back before it was read again
             return
         tail = self.items[self.saved_len:]
         try:
@@ -1059,7 +1106,7 @@ class Agent:
         if not theirs or theirs == self.transcript_sha:
             return False
         try:
-            if sha((self.h / "transcript.json").read_bytes()) != theirs:
+            if file_sha(self.h / "transcript.json") != theirs:
                 return False
         except FileNotFoundError:
             return False
@@ -1482,7 +1529,7 @@ class Agent:
             self.compaction_event("compaction_failed", error="the transcript changed while summarizing; kept the edit")
             return False
         archive = self.out_dir / f"compaction-{self.meta['turn']:04d}-{uuid.uuid4().hex[:8]}.json"
-        write_json(archive, {"items": original})
+        write_transcript(archive, original)
         self.trace.edit(self.meta["turn"], "compaction", original, replacement)
         self.items = replacement
         self.request_ends = []
