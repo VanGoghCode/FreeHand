@@ -302,6 +302,24 @@ def test_doctor_and_gc_run_offline_and_clean_expected_artifacts(tmp_path, isolat
     assert not old_trash.exists() and not orphan_trace.exists() and not rotated_log.exists() and not stale_snap.exists()
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows keeps the file private by its folder's ACL")
+@pytest.mark.parametrize("where", ["profile", "elsewhere"])
+def test_doctor_says_auth_json_is_private_only_inside_the_user_profile(where, tmp_path, capsys, monkeypatch):
+    profile = tmp_path / "profile"
+    home = profile / ".freehand" if where == "profile" else tmp_path / "shared" / ".freehand"
+    home.mkdir(parents=True)
+    (home / "auth.json").write_text("{}")
+    monkeypatch.setenv("USERPROFILE", str(profile))
+    monkeypatch.setenv("FREEHAND_HOME", str(home))
+    monkeypatch.chdir(tmp_path)
+    cli.main(["doctor"])
+    line = next(row for row in capsys.readouterr().out.splitlines() if "auth.json" in row)
+    if where == "profile":
+        assert line.lstrip().startswith("✓") and "in your user profile" in line
+    else:
+        assert line.lstrip().startswith("!") and "outside your user profile" in line
+
+
 def test_doctor_redacts_proxy_userinfo(tmp_path, isolated_home, capsys, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("HTTPS_PROXY", "http://user:password@proxy.example:8080")

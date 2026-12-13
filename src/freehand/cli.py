@@ -1047,7 +1047,11 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     for fname in ("auth.json", "web.json"):
         fp = home / fname
         if fp.exists() and oscompat.WINDOWS:          # its ACL, not mode bits, keeps it private there
-            row(True, fname, "in your user profile")
+            # A profile folder is its owner's; elsewhere (FREEHAND_HOME on D:\, whose root lets every account read)
+            # the folder's own permissions decide, which mode bits do not show.
+            inside = fp.resolve().is_relative_to(Path.home().resolve())
+            row(True if inside else None, fname, "in your user profile" if inside else
+                f"outside your user profile: who can read it is up to {fp.parent}'s permissions (icacls)")
         elif fp.exists():
             mode = stat.S_IMODE(fp.stat().st_mode)
             safe = (mode & 0o077) == 0
