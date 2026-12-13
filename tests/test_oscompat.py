@@ -211,12 +211,13 @@ def test_the_login_shell_is_told_to_stay_in_the_folder_it_starts_in(monkeypatch)
 
 def test_lang_is_set_ahead_only_where_the_login_profile_would_set_it(monkeypatch):
     monkeypatch.setattr(oscompat, "WINDOWS", True)
-    monkeypatch.setattr(oscompat, "_lang", {oscompat.bash(): "en_US.UTF-8"})
+    monkeypatch.setattr(oscompat, "_bash", ["bash"])                      # no Windows discovery on another system
+    monkeypatch.setattr(oscompat, "_lang", {"bash": "en_US.UTF-8"})
     assert oscompat.shell_env({"PATH": "/bin"}) == {"PATH": "/bin", "CHERE_INVOKING": "1", "LANG": "en_US.UTF-8"}
     assert oscompat.shell_env({"LANG": ""})["LANG"] == "en_US.UTF-8"      # lang.sh takes an empty one for none
     for name in ("LANG", "LC_ALL", "LC_CTYPE", "Lc_All"):
         assert oscompat.shell_env({name: "C"}) == {name: "C", "CHERE_INVOKING": "1"}
-    monkeypatch.setattr(oscompat, "_lang", {oscompat.bash(): ""})          # a bash whose profile sets none
+    monkeypatch.setattr(oscompat, "_lang", {"bash": ""})                   # a bash whose profile sets none
     assert oscompat.shell_env({"PATH": "/bin"}) == {"PATH": "/bin", "CHERE_INVOKING": "1"}
 
 
