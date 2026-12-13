@@ -38,7 +38,7 @@ from pathlib import Path
 from typing import Any
 
 from freehand import __version__
-from freehand.runtime import auth
+from freehand.runtime import auth, oscompat
 
 PROTOCOL = "2025-06-18"
 TIMEOUT_S = 120.0
@@ -75,14 +75,16 @@ class Stdio:
         value = str if spec.get("_literal") else expand
         env = {**os.environ, **{str(k): value(v) for k, v in (spec.get("env") or {}).items()}}
         argv = [str(spec["command"]), *map(str, spec.get("args") or [])]
+        start: Any = subprocess.Popen
         extra: dict[str, Any] = {}
         if os.name == "nt":
-            # npx, uvx and the like are .cmd files there, which CreateProcess runs only when named in full.
+            # npx, uvx and the like are .cmd files there, which CreateProcess runs only when named in full. In a job
+            # of its own, so that close() can end the node or python that such a file starts, not only cmd.exe.
             argv[0] = shutil.which(argv[0], path=env.get("PATH")) or argv[0]
-            extra["creationflags"] = 0x08000000          # CREATE_NO_WINDOW: no console window per server
+            start, extra["creationflags"] = oscompat.popen, oscompat.CREATE_NO_WINDOW
         try:
-            self.proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                         env=env, cwd=spec.get("cwd") or None, **extra)
+            self.proc = start(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              env=env, cwd=spec.get("cwd") or None, **extra)
         except OSError as exc:
             raise McpError(f"could not start `{' '.join(argv)}` ({exc.strerror or exc})") from None
         self.inbox: queue.Queue[Any] = queue.Queue()
@@ -149,7 +151,10 @@ class Stdio:
                 self.proc.stdin.close()
             self.proc.wait(3)
         except (OSError, subprocess.TimeoutExpired):
-            self.proc.kill()
+            if os.name == "nt":
+                oscompat.kill_tree(self.proc)
+            else:
+                self.proc.kill()
 
 
 class Http:

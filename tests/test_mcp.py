@@ -3,10 +3,13 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import socket
+import subprocess
 import sys
 import tempfile
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -307,3 +310,28 @@ def test_sock_call_wraps_socket_and_decode_errors_as_mcp_error():
                         mcp._sock_call(bad_sock, {"op": "ping"}, timeout=1.0)
                 finally:
                     t.join(2)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows starts npx and uvx through .cmd files")
+def test_closing_a_stuck_server_started_by_a_cmd_file_ends_the_server_too(tmp_path, monkeypatch):
+    # cmd.exe runs the .cmd file; killing cmd.exe alone would leave the node or python it started running
+    pid_file = tmp_path / "pid"
+    (tmp_path / "dump.py").write_text(f"import os, time\nopen({str(pid_file)!r}, 'w').write(str(os.getpid()))\n"
+                                      "time.sleep(60)\n")
+    (tmp_path / "stuck-server.cmd").write_text(f'@echo off\r\n"{sys.executable}" "{tmp_path / "dump.py"}"\r\n')
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    transport = mcp.Stdio({"command": "stuck-server", "_literal": True})
+    deadline = time.monotonic() + 30
+    while not (pid_file.exists() and pid_file.read_text()) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    server_pid = int(pid_file.read_text())
+    transport.close()
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        listed = subprocess.run(["tasklist", "/FI", f"PID eq {server_pid}", "/NH"], capture_output=True, text=True)
+        if str(server_pid) not in listed.stdout:
+            break
+        time.sleep(0.2)
+    else:
+        subprocess.run(["taskkill", "/F", "/PID", str(server_pid)], capture_output=True)
+        raise AssertionError("the server outlived close()")
