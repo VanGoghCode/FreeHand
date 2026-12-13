@@ -12,8 +12,54 @@ import sys
 import threading
 import time
 import uuid
+from collections import deque
 from pathlib import Path
 from typing import Any
+
+KEPT = 1_000_000                     # characters of a terminal's output kept for a page that opens it
+
+
+class Scrollback:
+    """A terminal's latest KEPT characters, and how many came before them. Kept as the pieces they came in: one
+    string, added to and cut at the front, was copied whole for every piece, twice (1 ms per 16 KB once full)."""
+
+    def __init__(self) -> None:
+        self.pieces: deque[str] = deque()
+        self.length = 0                  # characters in the pieces
+        self.offset = 0                  # characters dropped before them
+
+    def add(self, text: str) -> None:
+        if not text:
+            return
+        self.pieces.append(text)
+        self.length += len(text)
+        while self.length > KEPT:
+            extra, first = self.length - KEPT, self.pieces[0]
+            if len(first) <= extra:
+                self.pieces.popleft()
+                cut = len(first)
+            else:
+                self.pieces[0], cut = first[extra:], extra
+            self.length -= cut
+            self.offset += cut
+
+    @property
+    def cursor(self) -> int:
+        return self.offset + self.length
+
+    def since(self, after: int) -> str:
+        """What came after position *after* (all that is kept when it was dropped)."""
+        want = self.cursor - max(after, self.offset)
+        if want <= 0:
+            return ""
+        tail: list[str] = []
+        for piece in reversed(self.pieces):
+            tail.append(piece)
+            want -= len(piece)
+            if want <= 0:
+                break
+        text = "".join(reversed(tail))
+        return text[-want:] if want < 0 else text
 
 
 class Terminal:
@@ -28,7 +74,7 @@ class Terminal:
         import termios
         self.id, self.owner, self.cwd, self.name = uuid.uuid4().hex, owner, str(cwd), ""
         self.lock = threading.Lock()
-        self.output, self.offset = "", 0
+        self.scrollback = Scrollback()
         self.started = time.time()
         self.fd, slave = os.openpty()
         try:
@@ -51,7 +97,7 @@ class Terminal:
         from freehand import conpty
         self.id, self.owner, self.cwd, self.name = uuid.uuid4().hex, owner, str(cwd), ""
         self.lock = threading.Lock()
-        self.output, self.offset = "", 0
+        self.scrollback = Scrollback()
         self.started = time.time()
         try:
             self.console = conpty.spawn(str(cwd))
@@ -64,10 +110,7 @@ class Terminal:
 
     def _append(self, decoder: Any, data: bytes) -> None:
         with self.lock:
-            self.output += decoder.decode(data)
-            cut = max(0, len(self.output) - 1_000_000)
-            self.output = self.output[cut:]
-            self.offset += cut
+            self.scrollback.add(decoder.decode(data))
 
     def _read_windows(self) -> None:
         decoder = codecs.getincrementaldecoder("utf-8")("replace")
@@ -104,8 +147,8 @@ class Terminal:
     def read(self, after: int = 0) -> dict[str, Any]:
         with self.lock:
             return {"id": self.id, "cwd": self.cwd, "owner": self.owner, "started": self.started, "name": self.name,
-                    "output": self.output[max(0, after - self.offset):], "reset": after < self.offset,
-                    "cursor": self.offset + len(self.output), "exit": self.process.poll()}
+                    "output": self.scrollback.since(after), "reset": after < self.scrollback.offset,
+                    "cursor": self.scrollback.cursor, "exit": self.process.poll()}
 
     def write(self, text: str) -> None:
         if self.process.poll() is not None:
