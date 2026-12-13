@@ -19,14 +19,17 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Callable
 
-from freehand import export, hooks, inputs, session, ui
+from freehand import export, hooks, session
+from freehand.later import Later
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part
 from freehand.snapshots import SnapshotError, Snapshots
 from freehand.suggestions import Suggestions
 
 from freehand.runtime import oscompat
 
-OUTPUT_MAX = 20000            # characters of a command's output sent to an interface; the whole is in the session
+inputs, ui = Later("freehand.inputs"), Later("freehand.ui")
+
+OUTPUT_MAX = 20000           # characters of a command's output sent to an interface; the whole is in the session
 TAIL_EVERY_S = 0.2            # how often a running command's output file is read for the interface
 WATCH_EVERY_S = 0.5           # how often the journal is looked at for what another Freehand process does
 IMAGES_MAX = 8
@@ -187,7 +190,8 @@ def item_summary(item: Any) -> dict[str, Any]:
     return {"kind": kind, "chars": size, "preview": preview, "images": images}
 
 
-said_item = ui.said_item
+def said_item(provider: str, text: str) -> dict[str, Any] | None:
+    return ui.said_item(provider, text)
 
 
 class Controller:

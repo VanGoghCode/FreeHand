@@ -34,8 +34,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from freehand import __version__, connections, export, mcp, modelicons, session, ui, usercommands, workbench
-from freehand.control import IMAGES_MAX, ControlError, Controller, history
+from freehand import __version__, connections, export, mcp, modelicons, session, usercommands, workbench
+from freehand.control import IMAGES_MAX, ControlError, Controller, history, ui
 from freehand.html_preview import HTML_FILES, HTMLPreviews
 from freehand.runtime import auth, oscompat, providers
 from freehand.runtime.agent import plan_signs
