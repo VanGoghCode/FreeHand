@@ -32,3 +32,38 @@ def test_a_name_replaced_through_the_stand_in_is_replaced_in_the_module():
         mp.setattr(control.ui, "said_item", lambda provider, text: {"said": text})
         assert ui.said_item("p", "x") == control.said_item("p", "x") == {"said": "x"}
     assert ui.said_item is real and "said_item" not in vars(control.ui)
+
+
+def test_warm_imports_in_the_background_and_passes_over_what_fails(monkeypatch):
+    import threading
+    from freehand import later
+    monkeypatch.delitem(sys.modules, "colorsys", raising=False)
+    later.warm("freehand_no_such_module", "colorsys")
+    for t in threading.enumerate():
+        if t.name == "freehand-warm":
+            t.join(30)
+    assert "colorsys" in sys.modules
+
+
+def test_acp_and_web_warm_the_terminal_interface_once_they_answer(monkeypatch):
+    import argparse
+    import signal
+    from types import SimpleNamespace
+    from freehand import acp, cli, later, server
+    warmed = []
+    monkeypatch.setattr(later, "warm", lambda *names: warmed.append(names))
+    monkeypatch.setattr(acp, "run", lambda overrides: 0)
+    assert cli.cmd_acp(argparse.Namespace(session_model=None, session_effort=None, provider=None, api_base=None,
+                                          api_key_env=None)) == 0
+
+    class Server:
+        def serve_forever(self):
+            raise KeyboardInterrupt
+
+        def server_close(self):
+            pass
+    monkeypatch.setattr(server, "make_server", lambda cwd, port: (Server(), SimpleNamespace(controllers={})))
+    monkeypatch.setattr(server, "address", lambda httpd, hub: "http://127.0.0.1:1/?token=t")
+    monkeypatch.setattr(signal, "signal", lambda *args: None)
+    assert cli.cmd_web(argparse.Namespace(daemon=False, background=False, port=0, json=True, no_open=True)) == 0
+    assert warmed == [("freehand.ui", "freehand.inputs")] * 2

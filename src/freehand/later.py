@@ -1,7 +1,9 @@
 """A module imported when it is first used."""
 from __future__ import annotations
 
+import contextlib
 import importlib
+import threading
 from typing import Any
 
 
@@ -22,3 +24,14 @@ class Later:
 
     def __delattr__(self, attr: str) -> None:
         delattr(importlib.import_module(self._name), attr)
+
+
+def warm(*names: str) -> None:
+    """Import *names* in a background thread, so that their first use does not wait for them. Deferred to first use,
+    the import only moved: to the first prompt over ACP, to the page's model list in the browser. Begun at once, it
+    runs while the handshake is answered and a person opens the panel or the page and types."""
+    def load() -> None:
+        for name in names:
+            with contextlib.suppress(Exception):
+                importlib.import_module(name)
+    threading.Thread(target=load, name="freehand-warm", daemon=True).start()

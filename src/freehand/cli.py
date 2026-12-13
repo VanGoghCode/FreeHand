@@ -924,7 +924,8 @@ def cmd_mcp(args: argparse.Namespace) -> int:
 
 
 def cmd_acp(args: argparse.Namespace) -> int:
-    from freehand import acp
+    from freehand import acp, later
+    later.warm("freehand.ui", "freehand.inputs")
     overrides = {k: v for k, v in (("model", args.session_model), ("reasoning_effort", args.session_effort),
                                   ("provider", args.provider), ("api_base", args.api_base),
                                   ("api_key_env", args.api_key_env)) if v}
@@ -933,7 +934,7 @@ def cmd_acp(args: argparse.Namespace) -> int:
 
 def cmd_web(args: argparse.Namespace) -> int:
     """The interface in a browser window (or, with --json, for the desktop app that starts this)."""
-    from freehand import daemon, server
+    from freehand import daemon, later, server
     if args.daemon:
         return daemon.serve(Path.cwd())
     if args.background:
@@ -949,6 +950,7 @@ def cmd_web(args: argparse.Namespace) -> int:
         print(f"Could not listen on 127.0.0.1:{args.port} ({exc}).", file=sys.stderr)
         return 1
     url = server.address(httpd, hub)
+    later.warm("freehand.ui", "freehand.inputs")
     if args.json:                                    # one line for the program that started us
         print(json.dumps({"url": url, "version": __version__}), flush=True)
     else:
