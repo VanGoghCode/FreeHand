@@ -1344,10 +1344,14 @@ class Agent:
             retries += 1
         raise self._gave_up(last)
 
-    def sending(self, body: dict[str, Any], key: str, cache_points: list[int] | None = None) -> None:
+    def sending(self, body: dict[str, Any], key: str, cache_points: list[int] | None = None) -> bytes | None:
         """Called by the provider with the request exactly as it is about to go out; `key` names its item list, and
-        `cache_points` the items sent with a prompt-cache breakpoint on their last block (Claude)."""
-        self._req = self.trace.request(body, key, self.meta["turn"], cache_points)
+        `cache_points` the items sent with a prompt-cache breakpoint on their last block (Claude). Returns the body
+        as JSON the way an HTTP request sends it, made once for the trace and the request (None with cache points,
+        which the SDK that sends them writes itself)."""
+        raw = None if cache_points else json.dumps(body).encode("utf-8")
+        self._req = self.trace.request(body, key, self.meta["turn"], cache_points, raw=raw)
+        return raw
 
     def _outcome(self, ok: bool, **fields: Any) -> None:
         if self._req is not None:

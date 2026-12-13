@@ -87,6 +87,58 @@ def test_the_trace_command_lists_rebuilds_and_verifies(tmp_path, monkeypatch, ca
     assert json.loads(capsys.readouterr().out) == srv.requests[1]
 
 
+def test_an_item_sent_again_is_not_written_and_hashed_again_and_a_changed_one_is(tmp_path, monkeypatch):
+    """Each request hashed every item of the context again (122 ms a call for a 16 MB transcript); an item of the last
+    request is now known by its content. Changed in place, even to a value equal in Python, it is a new item."""
+    written = []
+    real = calltrace._json
+    monkeypatch.setattr(calltrace, "_json", lambda v: written.append(v) or real(v))
+    trace = calltrace.Trace(tmp_path / "trace")
+    note = {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "x" * 5000}]}
+    call = {"type": "function_call", "call_id": "c1", "name": "bash", "arguments": "{}", "n": 1}
+    items = [note, call, {"type": "function_call_output", "call_id": "c1", "output": "out " * 1000}]
+
+    def send(*more):
+        items.extend(more)
+        body = {"model": "m", "input": items}
+        raw = json.dumps(body).encode()
+        written.clear()
+        n = trace.request(body, "input", 1, raw=raw)
+        return n, raw, [v for v in written if "input" not in v and "kind" not in v]   # items: not the frame or record
+
+    send()
+    n, raw, again = send({"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "ok"}]})
+    assert again == [items[-1]]                                        # only the new item
+    call["n"] = True                                                   # == 1 in Python, not in JSON
+    note["content"][0]["text"] = note["content"][0]["text"][:-1] + "y"  # same length, changed in place
+    m, raw2, changed = send()
+    assert changed == [note, call]
+    r = calltrace.Reader(tmp_path / "trace")
+    assert r.check(n) and r.check(m) and json.dumps(r.body(m)).encode() == raw2 and r.requests[m]["keep"] == 0
+    assert len(trace.hashed) == len(items)                             # the last request's items, no more
+
+
+def test_item_keys_differ_wherever_the_json_does():
+    def key(v):
+        try:
+            return calltrace._key(v)
+        except calltrace._Unkeyed:
+            return "unkeyed"
+    same = [({"a": 1, "b": [None, "x"]}, {"a": 1, "b": [None, "x"]}), ("x" * 99, "".join(["x"] * 99))]
+    for a, b in same:
+        assert key(a) == key(b) and calltrace._json(a) == calltrace._json(b)
+    values = [1, 1.0, True, 0, 0.0, -0.0, False, None, "1", "", [], {}, [1], [1.0], {"a": 1}, {"a": True},
+              {"a": 1, "b": 2}, {"b": 2, "a": 1}, [[]], [{}], float("inf"), 10**20, 1e20]
+    for i, a in enumerate(values):
+        for b in values[i + 1:]:
+            if calltrace._json(a) != calltrace._json(b):
+                assert key(a) != key(b), (a, b)
+
+    class Text(str):
+        pass
+    assert key(Text("x")) == key({1: "x"}) == key(("t",)) == "unkeyed"   # not keyed: written out every time
+
+
 def test_removing_a_session_removes_its_trace(tmp_path):
     from freehand import cli, session
     d = session.create(tmp_path, interactive=True)

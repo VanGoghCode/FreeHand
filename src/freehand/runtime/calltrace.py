@@ -52,6 +52,33 @@ def _sha(text: str | bytes) -> str:
     return hashlib.sha256(text.encode("utf-8") if isinstance(text, str) else text).hexdigest()
 
 
+class _Unkeyed(Exception):
+    pass
+
+
+def _key(v: Any) -> Any:
+    """A key equal for two values only when _json() writes them the same, made without writing them: a string is
+    itself (it keeps its hash), a number or bool is tagged with its type (1, 1.0 and True are equal in Python, not
+    in JSON; a float by its repr, as -0.0 == 0.0), and a dict or list is its parts in order. A value of any other
+    type, a subclass included, has no key (_Unkeyed)."""
+    t = type(v)
+    if t is str or v is None:
+        return v
+    if t is dict:
+        return (dict, tuple([(k if type(k) is str else _unkeyed(), _key(x)) for k, x in v.items()]))
+    if t is list:
+        return (list, tuple([_key(x) for x in v]))
+    if t is int or t is bool:
+        return (t, v)
+    if t is float:
+        return (t, repr(v))
+    raise _Unkeyed
+
+
+def _unkeyed() -> Any:
+    raise _Unkeyed
+
+
 def mark_cache_points(items: list[Any], points: list[int] | None) -> list[Any]:
     """*items* with a prompt-cache breakpoint on the last content block of each item in *points*; the items passed in
     are not changed."""
@@ -72,6 +99,9 @@ class Trace:
         self.blobs, self.requests = self.dir / "blobs.jsonl", self.dir / "requests.jsonl"
         self.seen: set[str] = set()
         self.n, self.last = 0, []                       # the last request's number and item hashes
+        # The hash of each item of the last request, by _key(): an item sent again is not written out and hashed
+        # again on every call. Only the last request's items are kept, so text taken out of the context is not.
+        self.hashed: dict[Any, str] = {}
         if self.blobs.exists():
             with open(self.blobs, encoding="utf-8") as f:
                 for line in f:
@@ -90,15 +120,33 @@ class Trace:
             self.seen.add(h)
         return h
 
-    def request(self, body: dict[str, Any], key: str, turn: int, cache_points: list[int] | None = None) -> int:
+    def items(self, values: list[Any]) -> list[str]:
+        """put() each of *values*, but for an item the last request had: its hash is known, and its blob written."""
+        hs, hashed = [], {}
+        for value in values:
+            try:
+                k = _key(value)
+            except (_Unkeyed, RecursionError):
+                hs.append(self.put(value))
+                continue
+            h = self.hashed.get(k) or hashed.get(k) or self.put(value)
+            hashed[k] = h
+            hs.append(h)
+        self.hashed = hashed
+        return hs
+
+    def request(self, body: dict[str, Any], key: str, turn: int, cache_points: list[int] | None = None,
+                raw: bytes | None = None) -> int:
         """Record a request about to be sent (its items unmarked, *cache_points* beside them); returns its number for
-        response()."""
-        hs = [self.put(it) for it in body.get(key) or []]
+        response(). *raw*, when given, is json.dumps(body) as it goes out (without cache points), made once for the
+        trace and the request both."""
+        hs = self.items(body.get(key) or [])
         keep = 0
         while keep < min(len(hs), len(self.last)) and hs[keep] == self.last[keep]:
             keep += 1
-        sent = {**body, key: mark_cache_points(body.get(key) or [], cache_points)} if cache_points else body
-        raw = json.dumps(sent).encode("utf-8")
+        if raw is None or cache_points:
+            sent = {**body, key: mark_cache_points(body.get(key) or [], cache_points)} if cache_points else body
+            raw = json.dumps(sent).encode("utf-8")
         self.n += 1
         self._write({"n": self.n, "kind": "request", "ts": round(time.time(), 3), "turn": turn,
                      "frame": self.put({k: HOLE if k == key else v for k, v in body.items()}), "key": key,
