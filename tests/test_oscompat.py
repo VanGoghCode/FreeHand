@@ -202,10 +202,13 @@ def test_a_command_does_not_run_before_it_is_in_its_job(tmp_path, monkeypatch):
 MSYS2_BASH = r"C:\msys64\usr\bin\bash.exe"
 
 
+SKIP = {"WINELOADERNOEXEC": "freehand"}                                   # what leaves Git's prompt out
+
+
 def test_the_login_shell_is_told_to_stay_in_the_folder_it_starts_in(monkeypatch):
     monkeypatch.setattr(oscompat, "_lang", {oscompat.bash(): ""})
     env = oscompat.shell_env({"PATH": "/bin"})
-    assert env == ({"PATH": "/bin", "CHERE_INVOKING": "1"} if os.name == "nt" else {"PATH": "/bin"})
+    assert env == ({"PATH": "/bin", "CHERE_INVOKING": "1", **SKIP} if os.name == "nt" else {"PATH": "/bin"})
     assert oscompat.shell_env() is None if os.name != "nt" else oscompat.shell_env()["CHERE_INVOKING"] == "1"
 
 
@@ -213,12 +216,21 @@ def test_lang_is_set_ahead_only_where_the_login_profile_would_set_it(monkeypatch
     monkeypatch.setattr(oscompat, "WINDOWS", True)
     monkeypatch.setattr(oscompat, "_bash", ["bash"])                      # no Windows discovery on another system
     monkeypatch.setattr(oscompat, "_lang", {"bash": "en_US.UTF-8"})
-    assert oscompat.shell_env({"PATH": "/bin"}) == {"PATH": "/bin", "CHERE_INVOKING": "1", "LANG": "en_US.UTF-8"}
+    assert oscompat.shell_env({"PATH": "/bin"}) == {"PATH": "/bin", "CHERE_INVOKING": "1", "LANG": "en_US.UTF-8",
+                                                    **SKIP}
     assert oscompat.shell_env({"LANG": ""})["LANG"] == "en_US.UTF-8"      # lang.sh takes an empty one for none
     for name in ("LANG", "LC_ALL", "LC_CTYPE", "Lc_All"):
-        assert oscompat.shell_env({name: "C"}) == {name: "C", "CHERE_INVOKING": "1"}
+        assert oscompat.shell_env({name: "C"}) == {name: "C", "CHERE_INVOKING": "1", **SKIP}
     monkeypatch.setattr(oscompat, "_lang", {"bash": ""})                   # a bash whose profile sets none
-    assert oscompat.shell_env({"PATH": "/bin"}) == {"PATH": "/bin", "CHERE_INVOKING": "1"}
+    assert oscompat.shell_env({"PATH": "/bin"}) == {"PATH": "/bin", "CHERE_INVOKING": "1", **SKIP}
+
+
+def test_a_wineloadernoexec_of_the_person_s_own_is_kept(monkeypatch):
+    monkeypatch.setattr(oscompat, "WINDOWS", True)
+    monkeypatch.setattr(oscompat, "_bash", ["bash"])
+    monkeypatch.setattr(oscompat, "_lang", {"bash": ""})
+    for name in ("WINELOADERNOEXEC", "WineLoaderNoExec"):
+        assert oscompat.shell_env({name: "1"}) == {name: "1", "CHERE_INVOKING": "1"}
 
 
 @pytest.mark.parametrize("result", [OSError("no bash"), subprocess.TimeoutExpired("bash", 10), b"", b"C\n\x1b]0;x",
@@ -241,26 +253,50 @@ def test_the_profile_s_lang_is_asked_once_and_anything_odd_leaves_it_to_the_prof
 # What a command can see of its shell: variables (not those that change by themselves), functions, options, aliases
 SHELL_STATE = ("declare -p | grep -Ev '^declare [-a-zA-Z]+ (BASH_[A-Z_]+|BASHPID|EPOCH[A-Z]+|RANDOM|SRANDOM|SECONDS|"
                "LINENO|_|PPID|PIPESTATUS|FUNCNAME|BASH_COMMAND)='; declare -F; shopt -p; set +o; alias; umask")
+windows_login = pytest.mark.skipif(os.name != "nt", reason="MSYS2's login profile")
 
 
-@pytest.mark.skipif(os.name != "nt", reason="MSYS2's login profile")
+def shell_state(env, cwd, command=SHELL_STATE):
+    with oscompat.shell_argv(command) as argv:
+        done = subprocess.run(argv, env=env, cwd=cwd, capture_output=True, stdin=subprocess.DEVNULL)
+    assert done.returncode == 0, done.stderr
+    return done.stdout
+
+
+@windows_login
 @needs_bash
 def test_a_command_sees_the_same_shell_with_lang_set_ahead(tmp_path):
     if not oscompat._profile_lang():
         pytest.skip("this bash's login profile sets no LANG")
     clean = {k: v for k, v in os.environ.items() if k.upper() not in ("LANG", "LC_ALL", "LC_CTYPE")}
-
-    def state(env):
-        with oscompat.shell_argv(SHELL_STATE) as argv:
-            done = subprocess.run(argv, env=env, cwd=tmp_path, capture_output=True, stdin=subprocess.DEVNULL)
-        assert done.returncode == 0, done.stderr
-        return done.stdout
     ahead = oscompat.shell_env(clean)
     assert ahead["LANG"] == oscompat._profile_lang()
     profile_sets_it = {k: v for k, v in ahead.items() if k != "LANG"}
-    seen = state(ahead)
+    seen = shell_state(ahead, tmp_path)
     assert b"declare -x LANG=" in seen and b"login_shell" in seen
-    assert seen == state(profile_sets_it)
+    assert seen == shell_state(profile_sets_it, tmp_path)
+
+
+@windows_login
+@needs_bash
+def test_a_command_misses_only_git_s_interactive_prompt_and_never_sees_what_left_it_out(tmp_path):
+    env = {k: v for k, v in oscompat.shell_env().items() if k.upper() != "WINELOADERNOEXEC"}
+    left_out = oscompat.shell_env(env)
+    assert left_out["WINELOADERNOEXEC"] == "freehand"
+    assert shell_state(left_out, tmp_path, 'printf %s "${WINELOADERNOEXEC-unset}"') == b"unset"
+    assert shell_state({**env, "WINELOADERNOEXEC": "1"}, tmp_path, 'printf %s "$WINELOADERNOEXEC"') == b"1"
+
+    def names(lines):
+        return {line.split()[2].split(b"=")[0] if line.startswith(b"declare ") else line for line in lines}
+    ours, full = (set(shell_state(e, tmp_path).splitlines()) for e in (left_out, env))
+    if ours == full:
+        pytest.skip("this bash's login profile loads no prompt")
+    # c: what the loop over ~/bash_completion.d leaves set
+    prompt = {b"PS1", b"MSYS2_PS1", b"COMP_WORDBREAKS", b"COMPLETION_PATH", b"GIT_EXEC_PATH", b"c"}
+    assert names(ours - full) <= prompt
+    gone = names(full - ours) - prompt
+    assert gone and all(n.startswith(b"_") for n in gone), sorted(gone)   # git's completion: _git, __git_ps1, ...
+    assert b"__git_ps1" in gone
 
 
 @pytest.mark.skipif(not os.path.isfile(MSYS2_BASH), reason="MSYS2's bash")

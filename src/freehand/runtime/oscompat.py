@@ -90,8 +90,9 @@ def bash() -> str:
 # Read the command from a file rather than the command line: Git Bash's runtime parses a Windows command line itself
 # and folds a doubled backslash into one (printf '\\n', a regex, a UNC path would change), and a command line is
 # limited to 32,767 characters, which a heredoc that writes a file passes easily. `set --` first, so that the command
-# sees no positional parameters, as it would under `bash -c COMMAND`.
-_EVAL = 'eval "set --; $(< "$1")"'
+# sees no positional parameters, as it would under `bash -c COMMAND`. Before it, the variable shell_env sets for the
+# login profile alone is taken away again (see _SKIP_PROMPT).
+_EVAL = '[ "$WINELOADERNOEXEC" != freehand ] || unset WINELOADERNOEXEC; eval "set --; $(< "$1")"'
 
 
 @contextlib.contextmanager
@@ -116,7 +117,7 @@ def shell_env(env: Union[dict, None] = None) -> Union[dict, None]:
     """The environment for shell_argv's bash (*env*, else this process's). On Windows with CHERE_INVOKING set: without
     it MSYS2's login profile changes to the home folder (Git for Windows' does not), so a command would not run in
     the folder it was started in. The profile unsets it again. And with LANG set when no locale variable is, to the
-    value the profile would give it (see _LANG)."""
+    value the profile would give it (see _LANG), and with Git's interactive prompt left out (see _SKIP_PROMPT)."""
     if not WINDOWS:
         return env
     env = {**(os.environ if env is None else env), "CHERE_INVOKING": "1"}
@@ -124,7 +125,17 @@ def shell_env(env: Union[dict, None] = None) -> Union[dict, None]:
         lang = _profile_lang()
         if lang:
             env["LANG"] = lang
+    if not any(k.upper() == _SKIP_PROMPT[0] for k in env):
+        env[_SKIP_PROMPT[0]] = _SKIP_PROMPT[1]
     return env
+
+
+# Git for Windows' login profile (/etc/profile.d/git-prompt.sh) loads git's completion, its prompt and the scripts in
+# ~/bash_completion.d into every login shell, for typing at a prompt that a command never shows: about 170 ms of every
+# command here. It leaves them out when WINELOADERNOEXEC is set (meant for Wine; nothing else here reads it), so
+# shell_env sets it, with a value of its own, and _EVAL takes it away before the command: the command runs in a login
+# shell without git's completion functions and variables, and with a PS1 that has no git branch in it.
+_SKIP_PROMPT = ("WINELOADERNOEXEC", "freehand")
 
 
 # MSYS2's login profile (and Git for Windows', from it) runs /etc/profile.d/lang.sh, which sets LANG to what

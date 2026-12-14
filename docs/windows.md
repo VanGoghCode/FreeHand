@@ -40,6 +40,11 @@ Program Files or `%LOCALAPPDATA%\Programs`; MSYS2 in `C:\msys64`; another `bash`
 
 - **Command text.** Each command goes to bash through a temporary file, not the command line: Git Bash's runtime
   parses a Windows command line itself and folds `\\` into `\`, and a command line ends at 32,767 characters.
+- **The login shell, faster.** Git for Windows' login profile takes about half a second, so `bash -lc` gets two
+  things from Freehand: `LANG` already set to what the profile would set it to (when no locale variable is set),
+  and `WINELOADERNOEXEC`, which makes the profile leave out git's completion, its branch in `PS1` and the scripts in
+  `~/bash_completion.d`, none of which a command uses. The variable is taken away again before the command runs.
+  Your own `~/.bash_profile` and `~/.bashrc` run as before. About 470 ms a command becomes about 260.
 - **Stopping a command.** A command and everything it starts run in a Job Object, which stands in for a process
   group: a timeout, Esc or Ctrl-C kills the whole tree, and a job the command left running in the background keeps
   running.
