@@ -26,6 +26,7 @@ def wait_until(cond, timeout=20.0, what="condition"):
 
 class Driver:
     live: set[Driver] = set()         # started and not yet closed: conftest closes what a failed test left running
+    _closed = False
 
     def __init__(self, session_dir, cwd, width=120):
         self._pipe = create_pipe_input()
@@ -40,6 +41,7 @@ class Driver:
         wait_until(lambda: self.app.prompt is not None and self.app.prompt.app.is_running, what="the prompt")
 
     def _run(self):
+        Driver.live.add(self)                 # (again) for a subclass whose own __init__ starts this thread
         # patch_stdout takes its output from the session, which is otherwise the process's own stdout: on Windows,
         # where pytest's stdout is no console, prompt_toolkit cannot open one.
         with create_app_session(input=self.inp, output=DummyOutput()):
@@ -81,8 +83,9 @@ class Driver:
     def close(self):
         """Stop the REPL whatever it is doing. On Windows the input's wait runs in an executor thread that the
         interpreter joins at exit, so a REPL a failed test left running kept pytest from ever exiting."""
-        if self not in Driver.live:
+        if self._closed:
             return
+        self._closed = True
         Driver.live.discard(self)
         if self.thread.is_alive():
             self.inp.close()                  # the prompt raises EOFError, as at the end of piped input
