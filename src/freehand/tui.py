@@ -14,7 +14,6 @@ import re
 import textwrap
 import threading
 import time
-from collections import deque
 from typing import Any, Callable, Protocol
 
 from prompt_toolkit.application import Application
@@ -657,19 +656,19 @@ class InputBuffer(Buffer):
         """Known complete input (history, an editor or a returned message) is not a partial token edit."""
         super().set_document(value)
 
-    def set_aside(self) -> None:
-        """Empty the input; what it held becomes the newest history entry, which ↑ brings back at once."""
-        self.history.append_string(self.text)
+    def reset(self, document: Document | None = None, append_to_history: bool = False) -> None:
+        """Buffer's reset, with the history still where ↑ finds it."""
         loaded = self._load_history_task
-        self.reset()
+        super().reset(document, append_to_history)
         if loaded is not None and loaded.done() and not loaded.cancelled():
-            # reset() leaves only the empty line to go up from, and the history is read back in by a task the next
-            # redraw starts: a ↑ taken before that (Ctrl-C and ↑ typed ahead) found nothing, then the read moved
-            # the input to an empty line. The history is in memory already: put it back now, and keep the finished
-            # task, so that the redraw does not read it all in a second time.
+            # Buffer's reset() leaves only the new line to go up from, and a task the next redraw starts reads the
+            # history back in. A ↑ taken before that found nothing, then the read moved the input to an empty line:
+            # Ctrl-C and ↑ typed together, or ↑ typed with Enter (the next prompt takes it before it first draws).
+            # The history is in memory already: put it back now, as that task would, and keep the finished task so
+            # that the redraw does not read it all in a second time.
             strings = self.history.get_strings()
-            self._working_lines = deque([*strings, ""])
-            self.working_index = len(strings)
+            self._working_lines.extendleft(reversed(strings))
+            self._Buffer__working_index = len(strings)          # as the task sets it: no cursor move, no event
             self._load_history_task = loaded
 
     def insert_text(self, data: str, overwrite: bool = False, move_cursor: bool = True,
@@ -916,7 +915,8 @@ class InputArea:
 
     def clear_input(self) -> None:
         """Esc Esc or Ctrl-C on what is typed: cleared, not lost; ↑ brings it back, as it does a sent message."""
-        self.buffer.set_aside()
+        self.buffer.history.append_string(self.buffer.text)
+        self.buffer.reset()
         self.flash("Cleared · ↑ brings it back", 2.0)
 
     def give_back(self, text: str) -> None:

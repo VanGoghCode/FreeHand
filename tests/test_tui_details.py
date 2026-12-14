@@ -165,6 +165,25 @@ def test_up_read_with_the_ctrl_c_that_cleared_the_input_brings_it_back_once(tmp_
         srv.close()
 
 
+def test_up_typed_ahead_with_enter_brings_back_the_message_just_sent(tmp_path):
+    # Keys after Enter wait for the next prompt, which takes them before its first redraw: before then the history
+    # was not read back in, and ↑ found nothing.
+    srv = FakeResponses([[say("Noted.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
+        buffer = drv.app.prompt.buffer
+        drv.send("remember this\r\x1b[A")                           # Enter and ↑ together
+        wait_until(lambda: drv.app.turns_started == 1, what="the turn to start")
+        drv.wait_idle()                                             # the next prompt is up, its input reset
+        wait_until(lambda: buffer.text == "remember this", what="the message to come back")
+        drv.send("\x03")                                            # Ctrl-D quits only an empty input
+        wait_until(lambda: buffer.text == "", what="the input to clear")
+        drv.quit()
+    finally:
+        srv.close()
+
+
 def test_messages_a_stop_left_unsent_go_back_into_the_input_before_what_is_typed(tmp_path):
     srv = FakeResponses([[call("bash", 1, command="echo $$ > pid; sleep 30")]])
     try:
