@@ -17,6 +17,7 @@ TYPES = {".html": "text/html; charset=utf-8", ".htm": "text/html; charset=utf-8"
          ".woff": "font/woff", ".woff2": "font/woff2", ".ttf": "font/ttf", ".otf": "font/otf",
          ".mp4": "video/mp4", ".webm": "video/webm", ".mp3": "audio/mpeg", ".wav": "audio/wav"}
 ASSET_MAX = 30_000_000
+BODY_DISCARD_MAX = 65536
 
 
 class HTMLPreviews:
@@ -56,6 +57,24 @@ class PreviewHandler(BaseHTTPRequestHandler):
 
     def log_message(self, *args: object) -> None:
         pass
+
+    def parse_request(self) -> bool:
+        """Read a small request body before any reply, though nothing here uses one (POST gets 501): closing a
+        socket with unread data resets the connection, and on Windows the reset drops the reply the client has not
+        read yet."""
+        if not super().parse_request():
+            return False
+        try:
+            n = int((self.headers.get("Content-Length") or "0").strip())
+        except ValueError:
+            return True
+        if 0 < n <= BODY_DISCARD_MAX:
+            try:
+                self.rfile.read(n)
+            except OSError:
+                self.close_connection = True          # the client has gone: there is no one to answer
+                return False
+        return True
 
     def respond(self, status: int, body: bytes, kind: str = "text/plain; charset=utf-8", grant: str = "") -> None:
         self.send_response(status)

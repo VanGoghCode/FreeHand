@@ -1,6 +1,7 @@
 """HTML resources never share the application origin or gain the application's authority."""
 from __future__ import annotations
 
+import socket
 import subprocess
 from types import SimpleNamespace
 from urllib.error import HTTPError
@@ -59,6 +60,31 @@ def test_html_gets_an_isolated_origin_but_source_and_download_stay_data(client, 
     assert client.request('/api/state', headers={'Origin': origin})[0] == 403
     assert fetch(url, method='POST', data=b'{}')[0] == 501
     assert fetch(url, headers={'Host': 'foreign.example'})[0] == 403
+
+
+def test_a_refused_request_body_is_read_before_the_reply(client, document):
+    # Closing a socket with unread data resets it, and on Windows the reset can overtake the reply on its way to
+    # the client. Holding the body back shows whether the server waits for it before it answers.
+    parts = urlsplit(document[2]['preview_url'])
+
+    def head(length):
+        return f'POST {parts.path} HTTP/1.1\r\nHost: {parts.netloc}\r\nContent-Length: {length}\r\n\r\n'.encode()
+
+    with socket.create_connection((parts.hostname, parts.port), timeout=5) as sock:
+        sock.sendall(head(2))
+        sock.settimeout(.3)
+        with pytest.raises(TimeoutError):
+            sock.recv(1)
+        sock.settimeout(5)
+        sock.sendall(b'{}')
+        reply = b''
+        while chunk := sock.recv(65536):
+            reply += chunk
+    assert reply.startswith(b'HTTP/1.0 501 ')
+    for length in ('10000000', '-1', 'two'):          # a body it will not read does not hold the reply back
+        with socket.create_connection((parts.hostname, parts.port), timeout=5) as sock:
+            sock.sendall(head(length))
+            assert sock.recv(65536).startswith(b'HTTP/1.0 501 ')
 
 
 def test_assets_are_relative_bounded_and_do_not_serve_other_files(client, document, monkeypatch):
