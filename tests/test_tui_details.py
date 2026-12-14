@@ -140,6 +140,31 @@ def test_esc_esc_clears_the_input_and_up_brings_it_back(tmp_path):
         srv.close()
 
 
+def test_up_read_with_the_ctrl_c_that_cleared_the_input_brings_it_back_once(tmp_path):
+    # Keys typed ahead arrive in one read. ↑ was handled before the redraw that read the history back in, found
+    # nothing, and the input stayed empty.
+    srv = FakeResponses([])
+    try:
+        session.save_setting("api_base", srv.url)
+        drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
+        prompt = drv.app.prompt
+        app, buffer = prompt.app, prompt.buffer
+        drv.send("half a thought")
+        wait_until(lambda: buffer.text == "half a thought", what="the typing")
+        drv.send("\x03\x1b[A")                                      # Ctrl-C and ↑ together
+        wait_until(lambda: prompt.flash_text.startswith("Cleared"), what="the input to clear")
+        wait_until(lambda: buffer.text == "half a thought", what="the cleared text to come back")
+        drawn, settled = app.render_counter, []
+        wait_until(lambda: app.render_counter > drawn, what="a redraw")
+        drv.in_app(lambda: app.loop.call_soon(settled.append, True))   # after a history read the redraw queued
+        wait_until(lambda: settled, what="the redraw's work")
+        drv.send("\x1b[A\x1b[B")                                    # in history once: ↑ stays, ↓ is the empty line
+        wait_until(lambda: buffer.text == "", what="the empty line below it")
+        drv.quit()
+    finally:
+        srv.close()
+
+
 def test_messages_a_stop_left_unsent_go_back_into_the_input_before_what_is_typed(tmp_path):
     srv = FakeResponses([[call("bash", 1, command="echo $$ > pid; sleep 30")]])
     try:

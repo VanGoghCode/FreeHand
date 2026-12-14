@@ -100,6 +100,17 @@ def isolated_home(tmp_path, monkeypatch):
     return home
 
 
+@pytest.fixture(autouse=True)
+def no_repl_left_running(isolated_home):
+    """A REPL test that failed before quit() leaves its REPL running, and on Windows its input's wait thread then
+    keeps pytest from exiting. Close it while the test's home is still in place."""
+    yield
+    import sys
+    driver = sys.modules.get("repl_driver")
+    for drv in list(driver.Driver.live) if driver else []:
+        drv.close()
+
+
 @pytest.fixture
 def batch_editor(tmp_path, monkeypatch):
     """A `code` that is code.cmd, as VS Code's is on Windows: first on PATH, it writes the words it was given to

@@ -25,6 +25,8 @@ def wait_until(cond, timeout=20.0, what="condition"):
 
 
 class Driver:
+    live: set[Driver] = set()         # started and not yet closed: conftest closes what a failed test left running
+
     def __init__(self, session_dir, cwd, width=120):
         self._pipe = create_pipe_input()
         self.inp = self._pipe.__enter__()
@@ -33,6 +35,7 @@ class Driver:
                                   pt_input=self.inp, pt_output=DummyOutput())
         self.rc = None
         self.thread = threading.Thread(target=self._run, daemon=True)
+        Driver.live.add(self)
         self.thread.start()
         wait_until(lambda: self.app.prompt is not None and self.app.prompt.app.is_running, what="the prompt")
 
@@ -70,5 +73,20 @@ class Driver:
     def quit(self):
         self.send("\x04")
         self.thread.join(20)
-        self._pipe.__exit__(None, None, None)
+        quit_by_ctrl_d = not self.thread.is_alive()
+        self.close()
+        assert quit_by_ctrl_d, "Ctrl-D did not end the REPL"
         assert self.rc == 0, f"exit code {self.rc}"
+
+    def close(self):
+        """Stop the REPL whatever it is doing. On Windows the input's wait runs in an executor thread that the
+        interpreter joins at exit, so a REPL a failed test left running kept pytest from ever exiting."""
+        if self not in Driver.live:
+            return
+        Driver.live.discard(self)
+        if self.thread.is_alive():
+            self.inp.close()                  # the prompt raises EOFError, as at the end of piped input
+            self.thread.join(30)
+        if self.thread.is_alive():            # its pipe stays open: the wait thread may still be using its handle
+            raise AssertionError("the REPL did not stop when its input was closed")
+        self._pipe.__exit__(None, None, None)
