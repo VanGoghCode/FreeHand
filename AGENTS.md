@@ -70,6 +70,12 @@ This checkout is a fork that adds native Windows (ARM64 and x64) support, withou
 - Windows code goes through `src/freehand/runtime/oscompat.py`, not POSIX calls (`fcntl`, `os.killpg`,
   `start_new_session`, `bash -lc`, `os.replace`); `tests/test_portability.py` enforces this. On Windows, run tests
   with `PYTHONUTF8=1`. Details: `docs/windows.md`.
+- The fork also carries performance work, kept through every sync like the Windows work: `transcript.json` saved and
+  checked in pieces (`write_transcript`, `file_sha`), the request body made and sent in blocks (`request_body`), the
+  trace's per-item hash memo (`calltrace._key`), the terminal scrollback in pieces (`terminals.Scrollback`), the web
+  replay buffer keeping only the newest external event's history, and `freehand web`/`acp` importing `ui` and
+  `inputs` through `later.Later` and `later.warm`. Its tests: `tests/test_transcript_io.py`, `tests/test_calltrace.py`,
+  `tests/test_startup.py`, `tests/test_terminal_scrollback.py`, `tests/test_web_server_extras.py`.
 
 ### Taking the latest pull from upstream
 
@@ -80,13 +86,15 @@ When the person asks to take the latest pull, sync with upstream or update the f
    not make: ask.
 2. Run `pwsh scripts/sync-upstream.ps1`. It merges `upstream/main` into `main` and runs the Windows checks.
    "Already up to date": nothing to push; say so.
-3. On a conflict: keep upstream's change and the Windows support both, writing upstream's new code with the
-   `oscompat` call. Never resolve by taking upstream's side of a file wholesale, and never delete Windows files:
-   `runtime/oscompat.py`, `conpty.py`, `install.ps1`, `scripts/sync-upstream.ps1`, `docs/windows.md`,
-   `.gitattributes`, `tests/test_oscompat.py`, `tests/test_conpty.py`, `tests/test_portability.py`. Commit the merge,
-   then run `pwsh scripts/sync-upstream.ps1 -Check`.
-4. When a check fails (often `test_portability` naming new upstream code that calls what POSIX alone has): port it to
-   `oscompat` with a test, commit on `main`, and run `-Check` again. Push only when the checks pass.
+3. On a conflict: keep upstream's change and the fork's work both, writing upstream's new code with the
+   `oscompat` call and on top of the performance work above. Never resolve by taking upstream's side of a file
+   wholesale, and never delete the fork's files: `runtime/oscompat.py`, `conpty.py`, `later.py`, `install.ps1`,
+   `scripts/sync-upstream.ps1`, `docs/windows.md`, `.gitattributes`, `tests/test_oscompat.py`, `tests/test_conpty.py`,
+   `tests/test_portability.py`, `tests/test_transcript_io.py`, `tests/test_startup.py`,
+   `tests/test_terminal_scrollback.py`. Commit the merge, then run `pwsh scripts/sync-upstream.ps1 -Check`.
+4. When a check fails (often `test_portability` naming new upstream code that calls what POSIX alone has, or a
+   performance test naming upstream code that undoes that work): port it to `oscompat`, or redo it on top of the
+   performance work, with a test; commit on `main`, and run `-Check` again. Push only when the checks pass.
 5. Push with `git push origin main`, then report what came from upstream and any conflict resolved.
 
 Never force-push, rebase or reset `main` to upstream's: that would delete the Windows support. If the push is
