@@ -658,9 +658,9 @@ class InputBuffer(Buffer):
 
     def reset(self, document: Document | None = None, append_to_history: bool = False) -> None:
         """Buffer's reset, with the history still where ↑ finds it."""
-        loaded = self._load_history_task
+        loaded = getattr(self, "_load_history_task", None)       # (a prompt_toolkit without it: the old way)
         super().reset(document, append_to_history)
-        if loaded is not None and loaded.done() and not loaded.cancelled():
+        if loaded is not None and loaded.done() and not loaded.cancelled() and loaded.exception() is None:
             # Buffer's reset() leaves only the new line to go up from, and a task the next redraw starts reads the
             # history back in. A ↑ taken before that found nothing, then the read moved the input to an empty line:
             # Ctrl-C and ↑ typed together, or ↑ typed with Enter (the next prompt takes it before it first draws).
